@@ -1,0 +1,34 @@
+import { existsSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { buildApp } from "./app.ts";
+import { createClaude } from "./claude.ts";
+
+const envFile = fileURLToPath(new URL("../.env", import.meta.url));
+if (existsSync(envFile)) process.loadEnvFile(envFile);
+
+const apiKey = process.env.ANTHROPIC_API_KEY?.trim();
+const accessToken = process.env.ACCESS_TOKEN?.trim();
+const model = process.env.MODEL?.trim() || "claude-haiku-5-5";
+const effort = process.env.EFFORT?.trim() ?? "low";
+const port = Number(process.env.PORT?.trim() || 3000);
+
+const problems: string[] = [];
+if (!apiKey) problems.push("ANTHROPIC_API_KEY is missing.");
+if (!accessToken) problems.push("ACCESS_TOKEN is missing.");
+else if (accessToken.length < 12) problems.push("ACCESS_TOKEN needs at least 12 characters.");
+if (!Number.isInteger(port) || port < 1 || port > 65535) problems.push("PORT is not a valid port.");
+
+if (!apiKey || !accessToken || problems.length > 0) {
+  console.error(`Can't start. Fix these in .env (see .env.example):\n- ${problems.join("\n- ")}`);
+  process.exit(1);
+}
+
+const app = await buildApp({
+  accessToken,
+  ask: createClaude({ apiKey, model, effort }),
+  logger: true,
+});
+
+// Only reachable from this machine. ngrok provides the public HTTPS address.
+await app.listen({ host: "127.0.0.1", port });
+console.log(`\nglasses-mvp is running with ${model}. In a second terminal: ngrok http ${port}\n`);

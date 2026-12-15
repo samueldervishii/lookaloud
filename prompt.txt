@@ -1,0 +1,39 @@
+Build an MVP called "glasses-mvp": a phone web app that simulates AI smart glasses. I'll run the server on my laptop and open the app in Chrome on a Galaxy A32.
+
+Flow:
+1. Full-screen rear camera preview with one big button.
+2. Tap: capture a frame and listen to my question.
+3. Send the image and question to the backend, which calls Claude.
+4. Stream the answer back and speak it aloud, starting at the first full sentence.
+
+Stack:
+- Node.js + TypeScript, Fastify, @anthropic-ai/sdk
+- Plain HTML/CSS/JS frontend served by the same server
+- Browser SpeechRecognition for speech-to-text, speechSynthesis for voice
+- Model from env, default claude-haiku-5-5
+
+Security:
+- .env holds ANTHROPIC_API_KEY and ACCESS_TOKEN; gitignore it and add .env.example
+- Never send the API key to the browser
+- Every API request needs ACCESS_TOKEN in a header, otherwise 401
+- The app asks for the token once and remembers it on the phone
+- Add a rate limit and a max upload size
+
+Behavior:
+- Resize images to max 1024px, JPEG, before upload
+- System prompt: answer in 1-2 short spoken sentences, no markdown, say so if the image is unclear
+- If I say nothing, ask "What am I looking at?"
+- Remember the last 5 turns in memory; don't save images to disk
+- Tapping while it speaks stops the audio
+- Show timings: speech, first token, first audio
+- Clear errors for denied camera/mic, no speech, or API failure
+
+Prepare for hardware:
+- An ESP32-S3 with camera and mic will replace the phone later
+- Keep the API independent of the browser: one endpoint takes a JPEG plus text and streams text back
+- Keep speech-to-text and text-to-speech behind small interfaces so server-side versions can be added later
+- Don't build any hardware code now
+
+Camera and mic need HTTPS, so document running it through ngrok (ngrok http <port>).
+
+Keep it small. No database, user accounts or Docker. Show me a short plan first, then build, test what you can, and finish with the exact commands to run it. I'll fill in .env myself; don't read or print it.

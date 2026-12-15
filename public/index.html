@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#000000" />
+    <title>Glasses</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="style.css" />
+    <script type="module" src="app.js"></script>
+  </head>
+  <body>
+    <video id="camera" autoplay playsinline muted></video>
+
+    <main>
+      <div id="panel">
+        <p id="error" role="alert" hidden></p>
+        <p id="question" hidden></p>
+        <p id="answer" hidden></p>
+        <p id="timings" hidden></p>
+      </div>
+      <button id="ask" type="button" data-state="idle">Ask</button>
+    </main>
+
+    <dialog id="token-dialog">
+      <form id="token-form">
+        <label for="token">Access token</label>
+        <p>It's the ACCESS_TOKEN from .env on your laptop. This phone will remember it.</p>
+        <input
+          id="token"
+          type="password"
+          required
+          autocomplete="current-password"
+          autocapitalize="off"
+          spellcheck="false"
+        />
+        <p id="token-error" role="alert" hidden></p>
+        <button type="submit">Save token</button>
+      </form>
+    </dialog>
+  </body>
+</html>
