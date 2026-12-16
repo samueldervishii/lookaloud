@@ -5,7 +5,8 @@ import { afterEach, beforeEach, test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { buildApp } from "../src/app.ts";
 import { createClaude } from "../src/claude.ts";
-import { createElevenLabs } from "../src/elevenlabs.ts";
+import { createElevenLabs, SpeakError } from "../src/elevenlabs.ts";
+import { DailyLimit, visitorKey } from "../src/limits.ts";
 import { startFakeClaude } from "./fake-claude.ts";
 
 const TOKEN = "test-token-1234";
@@ -290,4 +291,103 @@ test("speaks text with ElevenLabs", async () => {
     elevenLabs.closeAllConnections();
     elevenLabs.close();
   }
+});
+
+async function restart(options: Partial<Parameters<typeof buildApp>[0]>) {
+  await app.close();
+  app = await buildApp({
+    accessToken: TOKEN,
+    requestsPerMinute: 1000,
+    ask: async function* () {
+      yield "A red mug. It looks";
+      yield " full.";
+    },
+    ...options,
+  });
+  url = await app.listen({ host: "127.0.0.1", port: 0 });
+}
+
+function say(text: string, session: string) {
+  return fetch(`${url}/api/speak`, {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${TOKEN}`,
+      "content-type": "application/json",
+      "x-session-id": session,
+    },
+    body: JSON.stringify({ text }),
+  });
+}
+
+test("prepares the voice while answering, and only for clients that want it", async () => {
+  const spoken: string[] = [];
+  await restart({
+    speak: async (text) => {
+      spoken.push(text);
+      return new Blob([`mp3 of ${text}`]).stream();
+    },
+  });
+  await events(await ask({ session: "a" }));
+  assert.deepEqual(spoken, []);
+
+  const body = new FormData();
+  body.append("voice", "1");
+  body.append("image", new Blob([JPEG]), "frame.jpg");
+  const headers = { authorization: `Bearer ${TOKEN}`, "x-session-id": "a" };
+  await events(await fetch(`${url}/api/ask`, { method: "POST", headers, body }));
+  assert.deepEqual(spoken, ["A red mug.", "It looks full."]);
+
+  assert.equal(await (await say("A red mug.", "a")).text(), "mp3 of A red mug.");
+  assert.equal(spoken.length, 2); // Not made, or paid for, twice.
+  await say("It looks full.", "b");
+  assert.equal(spoken.length, 3); // Another session can't get this one's audio.
+});
+
+test("stops at the daily limits, counting all visitors together", async () => {
+  await restart({ questionsPerDay: 2, speak: async () => new Blob(["mp3"]).stream() });
+  assert.equal((await ask({ session: "a" })).status, 200);
+  assert.equal((await ask({ session: "b" })).status, 200);
+  const blocked = await ask({ session: "c" });
+  assert.equal(blocked.status, 429);
+  assert.match((await blocked.json()).error, /limit of 2 questions/);
+
+  assert.equal((await say("x".repeat(600), "a")).status, 200);
+  const silent = await say("x", "a");
+  assert.equal(silent.status, 502);
+  assert.match((await silent.json()).error, /Today's limit/);
+
+  const limit = new DailyLimit(5);
+  assert.deepEqual([limit.take(3), limit.take(3), limit.take(2)], [true, false, true]);
+});
+
+test("opens connections only for clients with the token, and passes on voice errors", async () => {
+  let warmUps = 0;
+  await restart({
+    warmUp: () => warmUps++,
+    speak: async () => {
+      throw new SpeakError("a clear reason");
+    },
+  });
+  await ask({ token: "wrong" });
+  assert.equal(warmUps, 0);
+  await events(await ask());
+  assert.equal(warmUps, 1);
+  assert.deepEqual(await (await say("Hi", "a")).json(), { error: "a clear reason" });
+});
+
+test("sends security headers everywhere, also on errors", async () => {
+  for (const path of ["/", "/app.js", "/api/check", "/nothing"]) {
+    const { headers } = await fetch(url + path);
+    assert.match(headers.get("content-security-policy")!, /default-src 'none'.*frame-ancestors 'none'/);
+    assert.equal(headers.get("x-content-type-options"), "nosniff");
+    assert.equal(headers.get("referrer-policy"), "no-referrer");
+  }
+});
+
+test("counts a whole IPv6 network as one visitor", () => {
+  assert.equal(visitorKey("1.2.3.4"), "1.2.3.4");
+  assert.equal(visitorKey("2a02:26f7:e244:4000:d000::a"), "2a02:26f7:e244:4000");
+  assert.equal(visitorKey("2a02:26f7:e244:4000:1:2:3:4"), "2a02:26f7:e244:4000");
+  assert.notEqual(visitorKey("2a02:26f7:e244:4001::a"), visitorKey("2a02:26f7:e244:4000::a"));
+  assert.equal(visitorKey("::1"), "0:0:0:0");
 });

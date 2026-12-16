@@ -64,7 +64,7 @@ main {
 
 #modes span {
   display: block;
-  min-width: 5.5rem;
+  min-width: 5rem;
   padding: 0.625rem 1rem;
   border-radius: 999px;
   font-weight: 600;

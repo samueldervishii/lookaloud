@@ -7,7 +7,11 @@ import {
 } from "./speech.js";
 
 const LANGUAGE = "en-US";
-const DEFAULT_QUESTION = "What am I looking at?";
+/** Modes that ask a fixed question and never touch the microphone. "ask" listens instead. */
+const QUESTIONS = {
+  look: "What am I looking at?",
+  read: "Read out the text in view. If it isn't in English, say which language it is and translate it into English. If it's long, give the main points.",
+};
 const MAX_IMAGE_SIDE = 1024;
 const JPEG_QUALITY = 0.8;
 const TOKEN_KEY = "glasses-token";
@@ -15,6 +19,7 @@ const MODE_KEY = "glasses-mode";
 
 const LABELS = {
   look: "Look",
+  read: "Read",
   ask: "Ask",
   listening: "Listening… tap to send",
   typing: "Cancel",
@@ -42,8 +47,8 @@ const sessionId = Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) 
 ).join("");
 
 let token = localStorage.getItem(TOKEN_KEY) ?? "";
-/** "look" asks the default question and never touches the microphone. "ask" listens first. */
-let mode = localStorage.getItem(MODE_KEY) === "ask" ? "ask" : "look";
+let mode = localStorage.getItem(MODE_KEY);
+if (!["look", "read", "ask"].includes(mode)) mode = "look";
 let state = "idle";
 /** The question being handled. Anything belonging to an older one must not touch the screen. */
 let current = null;
@@ -114,7 +119,7 @@ async function openCamera() {
   }
   for (const track of camera.srcObject?.getTracks() ?? []) track.stop();
   try {
-    // Video only: Look mode must never ask for the microphone, and holding it here
+    // Video only: Look and Read must never ask for the microphone, and holding it here
     // would block speech recognition on Android.
     camera.srcObject = await navigator.mediaDevices.getUserMedia({
       video: { facingMode: "environment", width: { ideal: 1920 }, height: { ideal: 1080 } },
@@ -206,6 +211,7 @@ async function fetchSpeech(text, signal) {
 async function* streamAnswer(jpeg, question, signal) {
   const form = new FormData();
   form.append("question", question);
+  form.append("voice", "1"); // The server starts on the voice before we ask for it.
   form.append("image", jpeg, "frame.jpg");
   const response = await callApi("/api/ask", { method: "POST", body: form, signal });
 
@@ -286,7 +292,7 @@ async function askQuestion() {
     // Handled here too, so a failure while listening isn't an unhandled rejection.
     frame.then((jpeg) => isCurrent() && showThumbnail(jpeg)).catch(() => {});
 
-    let question = DEFAULT_QUESTION;
+    let question = QUESTIONS[mode];
     let micReleased = Promise.resolve();
     if (mode === "ask") {
       question = await getQuestion(timings);
