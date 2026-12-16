@@ -12,7 +12,7 @@ const LANGUAGE = "en-US";
 const QUESTIONS = {
   look: "What am I looking at?",
   read: "Read out the text in view. If it isn't in English, say which language it is and translate it into English. If it's long, give the main points.",
-  jarvis: "Scan what's in front of me.",
+  friday: "Scan what's in front of me.",
 };
 const MAX_IMAGE_SIDE = 1024;
 const JPEG_QUALITY = 0.8;
@@ -23,7 +23,7 @@ const LABELS = {
   look: "Look",
   read: "Read",
   ask: "Ask",
-  jarvis: "Scan",
+  friday: "Scan",
   listening: "Listening… tap to send",
   typing: "Cancel",
   thinking: "Thinking… tap to cancel",
@@ -38,7 +38,7 @@ const $ = (id) => document.getElementById(id);
 const camera = $("camera");
 const button = $("ask");
 
-const hud = createHud($("hud"), camera);
+const hud = createHud($("hud"), camera, () => [$("modes"), ...$("panel").children, button]);
 
 const speechToText = createBrowserSpeechToText(LANGUAGE);
 const textToSpeech = createServerTextToSpeech({
@@ -54,7 +54,7 @@ const sessionId = Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) 
 
 let token = localStorage.getItem(TOKEN_KEY) ?? "";
 let mode = localStorage.getItem(MODE_KEY);
-if (!["look", "read", "ask", "jarvis"].includes(mode)) mode = "look";
+if (!["look", "read", "ask", "friday"].includes(mode)) mode = "look";
 let state = "idle";
 /** The question being handled. Anything belonging to an older one must not touch the screen. */
 let current = null;
@@ -64,7 +64,7 @@ let current = null;
 function setState(next) {
   state = next;
   button.dataset.state = next;
-  const scanning = next === "thinking" && mode === "jarvis";
+  const scanning = next === "thinking" && mode === "friday";
   button.textContent = LABELS[next === "idle" ? mode : scanning ? "scanning" : next];
   $("modes").disabled = next !== "idle";
   $("type-form").hidden = next !== "typing";
@@ -216,10 +216,10 @@ async function fetchSpeech(text, signal) {
   }
 }
 
-/** Yields the answer in pieces. Jarvis's objects and warnings go to onEvent. */
-async function* streamAnswer(jpeg, question, { jarvis, signal, onEvent }) {
+/** Yields the answer in pieces. Friday's objects and warnings go to onEvent. */
+async function* streamAnswer(jpeg, question, { friday, signal, onEvent }) {
   const form = new FormData();
-  if (jarvis) form.append("mode", "jarvis");
+  if (friday) form.append("mode", "friday");
   form.append("question", question);
   form.append("voice", "1"); // The server starts on the voice before we ask for it.
   form.append("image", jpeg, "frame.jpg");
@@ -292,7 +292,8 @@ async function askQuestion() {
 
   for (const id of ["error", "question", "answer", "timings"]) show(id, "");
   $("result").hidden = true;
-  $("thumbnail").hidden = mode === "jarvis";
+  $("thumbnail").hidden = mode === "friday";
+  $("answer").classList.remove("small");
   hud.clear();
 
   try {
@@ -303,10 +304,10 @@ async function askQuestion() {
     if (camera.paused) await playCamera();
 
     const photo = captureFrame();
-    const jarvis = mode === "jarvis";
-    if (jarvis) hud.scan(); // Marks the objects in the live picture, so no thumbnail.
+    const friday = mode === "friday";
+    if (friday) hud.scan(photo); // Marks the objects in the live picture, so no thumbnail.
     // Handled here too, so a failure while listening isn't an unhandled rejection.
-    photo.jpeg.then((jpeg) => isCurrent() && !jarvis && showThumbnail(jpeg)).catch(() => {});
+    photo.jpeg.then((jpeg) => isCurrent() && !friday && showThumbnail(jpeg)).catch(() => {});
 
     let question = QUESTIONS[mode];
     let micReleased = Promise.resolve();
@@ -342,14 +343,14 @@ async function askQuestion() {
 
     const onEvent = (event) => {
       if (!isCurrent()) return;
-      if (event.type === "object") hud.lock(event, photo);
+      if (event.type === "object") hud.lock(event);
       else show("error", event.message);
     };
 
     let answer = "";
     try {
       const { signal } = run.abort;
-      for await (const text of streamAnswer(await photo.jpeg, question, { jarvis, signal, onEvent })) {
+      for await (const text of streamAnswer(await photo.jpeg, question, { friday, signal, onEvent })) {
         if (!isCurrent()) continue; // Keep reading, so the server remembers the whole turn.
         if (timings.firstToken === undefined) {
           timings.firstToken = performance.now() - askedAt;
@@ -372,6 +373,8 @@ async function askQuestion() {
   } finally {
     if (isCurrent()) {
       setState("idle");
+      // Gives the display its room back.
+      if (mode === "friday") $("answer").classList.add("small");
       if (camera.srcObject && camera.paused) camera.play().catch(() => {});
     }
   }
@@ -396,6 +399,10 @@ button.addEventListener("click", () => {
   }
 });
 
+$("answer").addEventListener("click", () => {
+  if (mode === "friday" && state === "idle") $("answer").classList.toggle("small");
+});
+
 $("type-form").addEventListener("submit", (event) => {
   event.preventDefault();
   const typed = $("typed").value.trim();
@@ -408,6 +415,7 @@ $("modes").addEventListener("change", (event) => {
   mode = event.target.value;
   localStorage.setItem(MODE_KEY, mode);
   document.body.dataset.mode = mode;
+  $("answer").classList.remove("small");
   hud.clear();
   setState("idle");
 });

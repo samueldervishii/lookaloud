@@ -42,7 +42,7 @@ const SECURITY_HEADERS = {
 export interface AppOptions {
   accessToken: string;
   ask: Ask;
-  /** Marks objects in Jarvis mode. */
+  /** Marks objects in Friday mode. */
   locate?: Locate;
   /** Leave out to let clients use their own voice. */
   speak?: Speak;
@@ -112,10 +112,10 @@ export async function buildApp(options: AppOptions) {
       api.get("/check", async (_request, reply) => reply.code(204).send());
 
       api.post("/ask", async (request, reply) => {
-        const { jpeg, question, wantsVoice, jarvis } = await readQuestion(request);
+        const { jpeg, question, wantsVoice, friday } = await readQuestion(request);
         const sessionId = sessionOf(request);
-        // A Jarvis scan asks Claude twice: for the words and for the objects.
-        if (!dailyQuestions.take(jarvis ? 2 : 1)) {
+        // A Friday scan asks Claude twice: for the words and for the objects.
+        if (!dailyQuestions.take(friday ? 2 : 1)) {
           throw httpError(429, `Today's limit of ${questionsPerDay} questions is used up.`);
         }
 
@@ -133,7 +133,7 @@ export async function buildApp(options: AppOptions) {
             if (wantsVoice) voice?.prepare(sessionId, sentence);
           };
           const turns = history.get(sessionId);
-          for await (const text of ask({ jpeg, question, history: turns, jarvis, signal })) {
+          for await (const text of ask({ jpeg, question, history: turns, friday, signal })) {
             answer += text;
             splitter.push(text).forEach(prepare);
             yield { type: "text", text };
@@ -141,11 +141,11 @@ export async function buildApp(options: AppOptions) {
           splitter.flush().forEach(prepare);
           history.add(sessionId, { question, answer });
           // Objects may still follow, and the last sentence shouldn't wait for them.
-          if (jarvis) yield { type: "text_done" };
+          if (friday) yield { type: "text_done" };
         }
 
         async function* objectEvents(): AsyncGenerator<AskEvent> {
-          if (!jarvis || !locate) return;
+          if (!friday || !locate) return;
           try {
             for await (const object of locate(jpeg, signal)) yield { type: "object", ...object };
           } catch (error) {
@@ -224,7 +224,7 @@ async function readQuestion(request: FastifyRequest) {
   let jpeg: Buffer | undefined;
   let question = "";
   let wantsVoice = false;
-  let jarvis = false;
+  let friday = false;
 
   // Validate only after the loop: leaving it early keeps the rest of the upload unread,
   // which blocks the connection for the client's next request.
@@ -237,7 +237,7 @@ async function readQuestion(request: FastifyRequest) {
     } else if (part.fieldname === "voice") {
       wantsVoice = part.value === "1";
     } else if (part.fieldname === "mode") {
-      jarvis = part.value === "jarvis";
+      friday = part.value === "friday";
     }
   }
 
@@ -248,7 +248,7 @@ async function readQuestion(request: FastifyRequest) {
   if (!jpeg.subarray(0, 3).equals(Buffer.from([0xff, 0xd8, 0xff]))) {
     throw httpError(400, "The image must be a JPEG.");
   }
-  return { jpeg, question: question || DEFAULT_QUESTION, wantsVoice, jarvis };
+  return { jpeg, question: question || DEFAULT_QUESTION, wantsVoice, friday };
 }
 
 /** Passes on items from all sources as they come. Fails as soon as one source fails. */

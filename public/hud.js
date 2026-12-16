@@ -1,22 +1,29 @@
+import { arrange, connect } from "./layout.js";
 import { createTracker } from "./tracker.js";
 
 /** Long side of the tiny frames used for tracking. */
 const TRACK_SIZE = 160;
-const FRAME_MS = 1000 / 30;
+/** Compares the live view this often. Drawing in between keeps the movement smooth. */
+const TRACK_MS = 1000 / 15;
 const LOCK_MS = 350;
-/** Frames without a match before a box starts to fade, and how many it takes. */
-const FADE_AFTER = 12;
-const FADE_FRAMES = 24;
+/** Comparisons without a match before a box starts to fade, and how many that takes. */
+const FADE_AFTER = 3;
+const FADE_STEPS = 8;
 const MAX_AGE_MS = 120_000;
+/** Evens out jitter. Longer is calmer, but lags behind. */
+const EASE_MS = 30;
 
 const COLOR = "#5ce1ff";
 const ALERT = "#ffb454";
+const NAME_FONT = "600 13px ui-monospace, Menlo, monospace";
+const NOTE_FONT = "11px ui-monospace, Menlo, monospace";
 
 /**
- * Draws Jarvis's display over the camera.
+ * Draws Friday's display over the camera.
  * @param {HTMLCanvasElement} canvas @param {HTMLVideoElement} video
+ * @param {() => HTMLElement[]} covers what lies on top of the display, such as the answer
  */
-export function createHud(canvas, video) {
+export function createHud(canvas, video, covers) {
   const context = canvas.getContext("2d");
   const small = document.createElement("canvas");
   const smallContext = small.getContext("2d", { willReadFrequently: true });
@@ -25,11 +32,14 @@ export function createHud(canvas, video) {
   let targets = [];
   let scanning = false;
   let startedAt = 0;
-  let lastFrameAt = 0;
+  let trackedAt = 0;
+  let drawnAt = 0;
   let videoSize = "";
+  let photoSize = null;
   let loop = 0;
 
-  function grabFrame() {
+  /** A small grayscale copy of the live picture. */
+  function shrink() {
     smallContext.drawImage(video, 0, 0, small.width, small.height);
     const { data } = smallContext.getImageData(0, 0, small.width, small.height);
     const gray = new Float32Array(small.width * small.height);
@@ -51,20 +61,41 @@ export function createHud(canvas, video) {
 
   function tick(now) {
     loop = requestAnimationFrame(tick);
-    if (now - lastFrameAt < FRAME_MS - 2) return;
-    lastFrameAt = now;
     // Turning the phone changes the picture too much to keep anything.
     if (currentSize() !== videoSize || now - startedAt > MAX_AGE_MS) {
       clear();
       return;
     }
-    tracker.update(grabFrame());
-    targets = targets.filter(({ track }) => track.lost < FADE_AFTER + FADE_FRAMES);
+    if (now - trackedAt >= TRACK_MS - 4) {
+      trackedAt = now;
+      tracker.update(shrink());
+      targets.forEach(noteMovement);
+      targets = targets.filter(({ track }) => track.lost < FADE_AFTER + FADE_STEPS);
+    }
     if (!scanning && targets.length === 0) {
       clear();
       return;
     }
     draw(now);
+    drawnAt = now;
+  }
+
+  function noteMovement(target) {
+    const { x, y, scale, lost } = target.track;
+    const { last } = target;
+    target.speed = last && lost === 0 ? { x: x - last.x, y: y - last.y } : { x: 0, y: 0 };
+    target.last = { x, y };
+    if (lost > 0) return;
+    // Until it's found in the live picture, nobody knows where it is.
+    target.shown ??= { x, y, scale };
+  }
+
+  /** Where the object is right now, between two comparisons. */
+  function moveShown({ track, speed, shown }, now) {
+    const ahead = Math.min(1, (now - trackedAt) / TRACK_MS);
+    const goal = { x: track.x + speed.x * ahead, y: track.y + speed.y * ahead, scale: track.scale };
+    const ease = 1 - Math.exp(-(now - drawnAt) / EASE_MS);
+    for (const key of ["x", "y", "scale"]) shown[key] += (goal[key] - shown[key]) * ease;
   }
 
   function draw(now) {
@@ -83,23 +114,27 @@ export function createHud(canvas, video) {
     const zoom = Math.max(width / small.width, height / small.height);
     const left = (width - small.width * zoom) / 2;
     const top = (height - small.height * zoom) / 2;
-    for (const target of targets) {
-      const { track } = target;
-      // Evens out the last bit of jitter.
-      const ease = target.shown ? 0.6 : 1;
-      target.shown ??= { x: track.x, y: track.y, scale: track.scale };
-      for (const key of ["x", "y", "scale"]) {
-        target.shown[key] += (track[key] - target.shown[key]) * ease;
-      }
-      const { shown } = target;
-      drawTarget(target, now, {
-        x: left + shown.x * zoom,
-        y: top + shown.y * zoom,
-        width: track.width * shown.scale * zoom,
-        height: track.height * shown.scale * zoom,
-        screenWidth: width,
-      });
+    const found = targets.filter((target) => target.shown);
+    for (const target of found) {
+      moveShown(target, now);
+      const { track, shown } = target;
+      const halfWidth = (track.width * shown.scale) / 2;
+      const halfHeight = (track.height * shown.scale) / 2;
+      target.box = {
+        left: left + (shown.x - halfWidth) * zoom,
+        top: top + (shown.y - halfHeight) * zoom,
+        right: left + (shown.x + halfWidth) * zoom,
+        bottom: top + (shown.y + halfHeight) * zoom,
+      };
     }
+    const inTheWay = covers()
+      .map((cover) => cover.getBoundingClientRect())
+      .filter((rectangle) => rectangle.height > 0);
+    const visible = arrange(found, inTheWay, { width, height });
+    for (const target of visible) drawBrackets(target, now);
+    // Lines before labels, so none of them runs through a label.
+    for (const target of visible) drawLine(target, { width, height });
+    for (const target of visible) drawLabel(target);
   }
 
   function drawScan(now, width, height) {
@@ -127,22 +162,27 @@ export function createHud(canvas, video) {
     context.fillRect(0, y - 60, width, 120);
   }
 
-  function drawTarget(target, now, { x, y, width, height, screenWidth }) {
-    const { label, note, track, lockedAt } = target;
-    const progress = calm.matches ? 1 : Math.min(1, (now - lockedAt) / LOCK_MS);
-    const grow = 1 + (1 - progress) ** 2 * 0.8;
-    const fade = 1 - Math.max(0, track.lost - FADE_AFTER) / FADE_FRAMES;
-    context.globalAlpha = Math.max(0, fade) * (0.3 + 0.7 * progress);
-    const color = track.lost > 3 ? ALERT : COLOR;
-    const left = x - (width * grow) / 2;
-    const top = y - (height * grow) / 2;
-    const right = left + width * grow;
-    const bottom = top + height * grow;
+  function drawBrackets(target, now) {
+    const { track, box } = target;
+    target.lockedAt ??= now;
+    const progress = calm.matches ? 1 : Math.min(1, (now - target.lockedAt) / LOCK_MS);
+    const fade = 1 - Math.max(0, track.lost - FADE_AFTER) / FADE_STEPS;
+    target.alpha = Math.max(0, fade) * (0.3 + 0.7 * progress);
+    target.color = track.lost > 1 ? ALERT : COLOR;
+    target.locked = progress === 1;
+    context.globalAlpha = target.alpha;
+    const width = box.right - box.left;
+    const height = box.bottom - box.top;
+    const grow = (1 - progress) ** 2 * 0.4;
+    const left = box.left - width * grow;
+    const top = box.top - height * grow;
+    const right = box.right + width * grow;
+    const bottom = box.bottom + height * grow;
 
     const corner = Math.min(24, width / 3, height / 3);
-    context.strokeStyle = color;
+    context.strokeStyle = target.color;
     context.lineWidth = 2.5;
-    context.shadowColor = color;
+    context.shadowColor = target.color;
     context.shadowBlur = 8;
     context.beginPath();
     for (const [cornerX, cornerY, inX, inY] of [
@@ -157,58 +197,81 @@ export function createHud(canvas, video) {
     }
     context.stroke();
     context.shadowBlur = 0;
-    if (progress < 1) return;
+  }
 
-    context.font = "600 13px ui-monospace, Menlo, monospace";
-    const name = label.toUpperCase();
-    const nameWidth = context.measureText(name).width;
-    context.font = "11px ui-monospace, Menlo, monospace";
-    const boxWidth = Math.max(nameWidth, context.measureText(note).width) + 14;
-    const boxHeight = note ? 36 : 22;
-    const textLeft = Math.max(4, Math.min(screenWidth - boxWidth - 4, left));
-    // Above the object, or just inside it near the top of the screen. The gap between the two
-    // limits keeps it from jumping back and forth.
-    const above = top - boxHeight - 6;
-    if (above < 60) target.labelInside = true;
-    else if (above > 90) target.labelInside = false;
-    const textTop = target.labelInside ? top + 6 : above;
+  function drawLine({ box, labelAt, locked, alpha, color }, screen) {
+    if (!labelAt || !locked) return;
+    const { fromX, fromY, toX, toY } = connect(labelAt, box, screen);
+    context.globalAlpha = alpha;
+    context.strokeStyle = color;
+    context.lineWidth = 1;
+    context.beginPath();
+    context.moveTo(fromX, fromY);
+    context.lineTo(toX, toY);
+    context.stroke();
+  }
+
+  function drawLabel({ name, note, label, labelAt, locked, alpha, color }) {
+    if (!labelAt || !locked) return;
+    const { left, top } = labelAt;
+    context.globalAlpha = alpha;
     context.fillStyle = "rgb(0 20 30 / 70%)";
-    context.fillRect(textLeft, textTop, boxWidth, boxHeight);
+    context.fillRect(left, top, label.width, label.height);
     context.fillStyle = color;
-    context.fillRect(textLeft, textTop, 2, boxHeight);
+    context.fillRect(left, top, 2, label.height);
     context.textBaseline = "top";
-    context.font = "600 13px ui-monospace, Menlo, monospace";
-    context.fillText(name, textLeft + 8, textTop + 5);
+    context.font = NAME_FONT;
+    context.fillText(name, left + 8, top + 5);
     context.fillStyle = "#d7f6ff";
-    context.font = "11px ui-monospace, Menlo, monospace";
-    if (note) context.fillText(note, textLeft + 8, textTop + 21);
+    context.font = NOTE_FONT;
+    if (note) context.fillText(note, left + 8, top + 21);
+  }
+
+  function measureLabel(name, note) {
+    context.font = NAME_FONT;
+    const nameWidth = context.measureText(name).width;
+    context.font = NOTE_FONT;
+    return {
+      width: Math.max(nameWidth, context.measureText(note).width) + 14,
+      height: note ? 36 : 22,
+    };
   }
 
   return {
-    /** Call this in the same moment as taking the photo, so both show the same picture. */
-    scan() {
+    /**
+     * Starts following the live picture at once, so boxes are in the right place when they come.
+     * Call this in the same moment as taking the photo, so both show the same picture.
+     * @param {{width: number, height: number}} photo its size
+     */
+    scan(photo) {
       clear();
-      const shrink = TRACK_SIZE / Math.max(video.videoWidth, video.videoHeight);
-      small.width = Math.round(video.videoWidth * shrink);
-      small.height = Math.round(video.videoHeight * shrink);
+      const factor = TRACK_SIZE / Math.max(video.videoWidth, video.videoHeight);
+      small.width = Math.round(video.videoWidth * factor);
+      small.height = Math.round(video.videoHeight * factor);
+      photoSize = photo;
       videoSize = currentSize();
-      tracker = createTracker(grabFrame());
+      // From the video and not from the photo: shrinking in two steps moves edges a little.
+      tracker = createTracker(shrink());
       scanning = true;
-      startedAt = lastFrameAt = performance.now();
+      startedAt = trackedAt = drawnAt = performance.now();
       loop = requestAnimationFrame(tick);
     },
 
-    /** Adds an object from the photo, with its box in pixels of a photo of this size. */
-    lock({ label, note, box }, photo) {
+    /** Adds an object, with its box in pixels of the photo. The most relevant one comes first. */
+    lock({ label, note, box }) {
       if (!tracker) return;
-      const toFrame = [small.width / photo.width, small.height / photo.height];
-      const track = tracker.add(box.map((value, i) => value * toFrame[i % 2]));
-      targets.push({ label, note, track, lockedAt: performance.now() });
+      const toSmall = [small.width / photoSize.width, small.height / photoSize.height];
+      const track = tracker.add(box.map((value, i) => value * toSmall[i % 2]));
+      const name = label.toUpperCase();
+      const target = { name, note, track, label: measureLabel(name, note) };
+      noteMovement(target);
+      targets.push(target);
     },
 
     /** The boxes stay until they're lost or the next clear(). */
     endScan() {
       scanning = false;
+      tracker?.endAdding();
     },
 
     clear,

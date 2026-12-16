@@ -31,12 +31,14 @@ interface View {
   zoom?: number;
   light?: number;
   hideToy?: boolean;
+  /** Without any texture. */
+  plainToy?: boolean;
   /** How far the toy itself has moved. */
   toyX?: number;
 }
 
 /** A desk with a 24 x 24 toy at (45, 80), seen by a camera with some noise. */
-function look({ x = 0, y = 0, zoom = 1, light = 0, hideToy = false, toyX = 0 }: View = {}) {
+function look({ x = 0, y = 0, zoom = 1, light = 0, hideToy = false, plainToy = false, toyX = 0 }: View = {}) {
   const data = new Float32Array(WIDTH * HEIGHT);
   for (let row = 0; row < HEIGHT; row++) {
     for (let column = 0; column < WIDTH; column++) {
@@ -44,7 +46,9 @@ function look({ x = 0, y = 0, zoom = 1, light = 0, hideToy = false, toyX = 0 }: 
       const worldY = (row - y - 80) / zoom;
       const onToy = !hideToy && Math.abs(worldX - toyX) < 12 && Math.abs(worldY) < 12;
       const value = onToy
-        ? 40 + 180 * toy((worldX - toyX) / 4, worldY / 4)
+        ? plainToy
+          ? 120
+          : 40 + 180 * toy((worldX - toyX) / 4, worldY / 4)
         : 60 + 90 * background(worldX / 9, worldY / 9);
       data[row * WIDTH + column] = value + light + (Math.random() - 0.5) * 6;
     }
@@ -68,6 +72,12 @@ test("finds an object again although the camera moved while Claude was looking",
     tracker.update(look({ x, y: -x / 2 }));
   }
   assertNear(tracker.add(TOY_BOX), 45 + x, 80 - x / 2);
+});
+
+test("finds an object again that moved differently from the rest of the picture", () => {
+  const tracker = createTracker(look());
+  for (let frame = 1; frame <= 25; frame++) tracker.update(look({ x: -frame / 2, toyX: frame }));
+  assertNear(tracker.add(TOY_BOX), 45 + 12.5, 80);
 });
 
 test("stays locked on a shaky, moving camera with changing light", () => {
@@ -112,4 +122,13 @@ test("picks an object up again after it was out of view", () => {
     tracker.update(look({ x: 80 * Math.sin((Math.PI * frame) / 120) }));
   }
   assertNear(target, 45, 80);
+});
+
+test("gives up when the view changed too much, also for objects without contrast", () => {
+  const tracker = createTracker(look({ plainToy: true }));
+  const target = tracker.add([38, 73, 52, 87]);
+  for (let frame = 1; frame <= 10; frame++) tracker.update(look({ plainToy: true, x: frame }));
+  assertNear(target, 55, 80);
+  for (let frame = 1; frame <= 12; frame++) tracker.update(look({ x: 3000 }));
+  assert.ok(target.lost >= 11, `lost ${target.lost}`);
 });

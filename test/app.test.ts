@@ -395,20 +395,20 @@ test("counts a whole IPv6 network as one visitor", () => {
 
 async function scan() {
   const body = new FormData();
-  body.append("mode", "jarvis");
+  body.append("mode", "friday");
   body.append("image", new Blob([JPEG]), "frame.jpg");
   const headers = { authorization: `Bearer ${TOKEN}` };
   return events(await fetch(`${url}/api/ask`, { method: "POST", headers, body }));
 }
 
-test("Jarvis mode streams objects next to the answer, and works without them", async () => {
+test("Friday mode streams objects next to the answer, and works without them", async () => {
   const duck = { label: "Duck", note: "yellow", box: [1, 2, 3, 4] as [number, number, number, number] };
   let fails = false;
   const modes: unknown[] = [];
   await restart({
-    ask: async function* ({ jarvis }) {
-      modes.push(jarvis);
-      yield "A duck, sir.";
+    ask: async function* ({ friday }) {
+      modes.push(friday);
+      yield "A duck, boss.";
     },
     locate: async function* () {
       await sleep(100); // Slower than the answer.
@@ -417,7 +417,7 @@ test("Jarvis mode streams objects next to the answer, and works without them", a
     },
   });
   assert.deepEqual(await scan(), [
-    { type: "text", text: "A duck, sir." },
+    { type: "text", text: "A duck, boss." },
     { type: "text_done" },
     { type: "object", ...duck },
     { type: "done" },
@@ -450,6 +450,11 @@ test("reads objects from Claude line by line and skips everything else", async (
     { label: "Cup", note: "", box: [1, 2, 3, 4] },
   ]);
   assert.equal(parseObject("NONE"), undefined);
+
+  claude.state.reply = { chunks: ["<re"], stopReason: "refusal" };
+  await assert.rejects(async () => {
+    for await (const _object of locate(Buffer.from(JPEG), new AbortController().signal));
+  }, /declined/);
   assert.deepEqual(claude.requests[0].thinking, { type: "disabled" });
   assert.deepEqual(withoutThinking({ apiKey: "", model: "claude-opus-5-5", effort: "low" }), {});
 });

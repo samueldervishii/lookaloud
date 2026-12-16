@@ -214,19 +214,26 @@ input:focus-visible {
   color: #fff;
 }
 
-/* Jarvis gets the colours of its display. */
-[data-mode="jarvis"] #modes input:checked + span,
-[data-mode="jarvis"] #ask[data-state="idle"] {
+/* Friday gets the colours of her display. */
+[data-mode="friday"] #modes input:checked + span,
+[data-mode="friday"] #ask[data-state="idle"] {
   background: #5ce1ff;
   color: #00202b;
 }
 
 /* Leaves more room for the picture. */
-[data-mode="jarvis"] #ask {
+[data-mode="friday"] #ask {
   min-height: 4.5rem;
 }
 
-[data-mode="jarvis"] #answer {
+/* One line once she's done talking. A tap shows the rest. */
+#answer.small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+[data-mode="friday"] #answer {
   color: #d7f6ff;
   font-size: 1.125rem;
 }

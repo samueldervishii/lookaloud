@@ -53,9 +53,9 @@ The switch at the top picks the mode. The phone remembers it.
 - **Look** (default): one tap takes a photo, asks "What am I looking at?" and speaks the answer. It never uses the microphone.
 - **Read**: one tap takes a photo and reads out the text in it, translated into English if needed. It never uses the microphone either.
 - **Ask**: one tap takes a photo and listens to your question. It sends when you pause, or right away when you tap again.
-- **Jarvis**: one tap scans what's in view. Brackets lock onto up to 6 objects in the live picture and follow them while you move, and Jarvis comments on the scene. Tap again for a new scan. No microphone here either.
+- **Friday**: one tap scans what's in view. Brackets lock onto the 4 most relevant objects in the live picture and follow them while you move, and Friday comments on the scene. Her answer then shrinks to one line, and a tap on it shows it all again. Tap the button for a new scan. No microphone here either.
 
-Claude finds the objects in one photo, and the phone then follows them by itself. A box turns orange and fades when its object is lost, for example after turning the phone, moving very fast or walking around the object.
+Claude finds the objects in one photo. From that moment the phone compares the live picture with it about 15 times per second and moves the boxes along, without asking Claude again. A box turns orange and fades when its object is lost, for example after turning the phone, moving very fast or walking around the object. Objects mostly hidden behind the answer or the buttons are skipped, and a label is left out if there's no room for it.
 
 | Button | A tap |
 | --- | --- |
@@ -88,7 +88,7 @@ Send `multipart/form-data`:
 - `image`: a JPEG, at most 2 MB
 - `question`: text, at most 500 characters. Optional.
 - `voice`: `1` if you will get the answer's sentences from `/api/speak`. The server then starts on them early. Optional.
-- `mode`: `jarvis` for a Jarvis scan, which counts as 2 questions towards the daily limit. Optional.
+- `mode`: `friday` for a Friday scan, which counts as 2 questions towards the daily limit. Optional.
 
 Optional header `X-Session-Id`: any ID for the device or conversation. The last 5 turns are remembered per ID, until the server restarts.
 
@@ -104,7 +104,7 @@ The answer streams back as one JSON object per line:
 {"type":"done"}
 ```
 
-A Jarvis scan also sends these lines, in any order between the text. `box` is left, top, right and bottom in pixels of the photo, which must be at most 1024 pixels on its long side for this to be right. `text_done` means that only objects can still follow, and a `warning` with a `message` that the objects couldn't be found.
+A Friday scan also sends these lines, in any order between the text. `box` is left, top, right and bottom in pixels of the photo, which must be at most 1024 pixels on its long side for this to be right. `text_done` means that only objects can still follow, and a `warning` with a `message` that the objects couldn't be found.
 
 ```json
 {"type":"object","label":"Coffee mug","note":"white, half full","box":[342,217,529,408]}
@@ -133,13 +133,14 @@ Returns 204 if the token is right.
 | `src/app.ts` | Routes, token check, limits, streaming |
 | `src/claude.ts` | System prompt, Claude call, error messages |
 | `src/elevenlabs.ts` | Text to speech with ElevenLabs |
-| `src/locate.ts` | Finds objects and their positions for Jarvis |
+| `src/locate.ts` | Finds objects and their positions for Friday |
 | `src/voice.ts` | Prepares the voice for each sentence early |
 | `src/limits.ts` | Daily limits, and who counts as one visitor |
 | `src/history.ts` | Last 5 turns per session, in memory |
 | `public/app.js` | Camera, button and the question flow |
 | `public/speech.js` | The `SpeechToText` and `TextToSpeech` interfaces and their versions |
-| `public/hud.js` | Draws Jarvis's display over the camera |
+| `public/hud.js` | Draws Friday's display over the camera |
+| `public/layout.js` | Picks the objects to show and places their labels |
 | `public/tracker.js` | Follows objects from frame to frame |
 | `public/sentences.js` | Splits the stream into sentences |
 
