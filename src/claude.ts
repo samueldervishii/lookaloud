@@ -82,9 +82,21 @@ export function createClaude(options: ClaudeOptions): Ask {
   };
 }
 
-/** Turns any failure into a message for the user. Details belong in the server log. */
+/** Turns any failure into a message for the user, who is always someone with the access token. */
 export function describeError(error: unknown): string {
   if (error instanceof AskError) return error.message;
+  if (error instanceof Anthropic.APIConnectionError) {
+    return `The server can't reach Claude. Check its internet connection. (${error.message})`;
+  }
+  if (error instanceof Anthropic.APIError) {
+    const body = error.error as { error?: { message?: string } } | undefined;
+    const reason = body?.error?.message ?? error.message;
+    return `${hint(error)} (${error.status ? `${error.status}: ` : ""}${reason})`;
+  }
+  return `Something went wrong on the server: ${error instanceof Error ? error.message : error}`;
+}
+
+function hint(error: unknown): string {
   if (error instanceof Anthropic.AuthenticationError) {
     return "Claude rejected the API key. Check ANTHROPIC_API_KEY in .env and restart the server.";
   }
@@ -97,14 +109,6 @@ export function describeError(error: unknown): string {
   if (error instanceof Anthropic.RateLimitError) {
     return "Claude's rate limit was reached. Wait a moment and try again.";
   }
-  if (error instanceof Anthropic.BadRequestError) {
-    return "Claude rejected the request. The server log on the laptop has the reason.";
-  }
-  if (error instanceof Anthropic.APIConnectionError) {
-    return "The server can't reach Claude. Check the laptop's internet connection.";
-  }
-  if (error instanceof Anthropic.APIError) {
-    return "Claude is having trouble right now. Please try again.";
-  }
-  return "Something went wrong on the server. Please try again.";
+  if (error instanceof Anthropic.BadRequestError) return "Claude rejected the request.";
+  return "Claude is having trouble right now. Please try again.";
 }

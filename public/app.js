@@ -1,15 +1,23 @@
 import { createSentenceSplitter } from "./sentences.js";
-import { createBrowserSpeechToText, createBrowserTextToSpeech, SpeechError } from "./speech.js";
+import {
+  createBrowserSpeechToText,
+  createBrowserTextToSpeech,
+  createServerTextToSpeech,
+  SpeechError,
+} from "./speech.js";
 
 const LANGUAGE = "en-US";
 const DEFAULT_QUESTION = "What am I looking at?";
 const MAX_IMAGE_SIDE = 1024;
 const JPEG_QUALITY = 0.8;
 const TOKEN_KEY = "glasses-token";
+const MODE_KEY = "glasses-mode";
 
 const LABELS = {
-  idle: "Ask",
-  listening: "Listening… tap when done",
+  look: "Look",
+  ask: "Ask",
+  listening: "Listening… tap to send",
+  typing: "Cancel",
   thinking: "Thinking… tap to cancel",
   speaking: "Speaking… tap to stop",
 };
@@ -22,7 +30,11 @@ const camera = $("camera");
 const button = $("ask");
 
 const speechToText = createBrowserSpeechToText(LANGUAGE);
-const textToSpeech = createBrowserTextToSpeech(LANGUAGE);
+const textToSpeech = createServerTextToSpeech({
+  fetchSpeech,
+  fallback: createBrowserTextToSpeech(LANGUAGE),
+  onProblem: (error) => show("error", `${error.message} Using the phone's voice instead.`),
+});
 
 // Reloading the page starts a new conversation.
 const sessionId = Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) =>
@@ -30,6 +42,8 @@ const sessionId = Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) 
 ).join("");
 
 let token = localStorage.getItem(TOKEN_KEY) ?? "";
+/** "look" asks the default question and never touches the microphone. "ask" listens first. */
+let mode = localStorage.getItem(MODE_KEY) === "ask" ? "ask" : "look";
 let state = "idle";
 /** The question being handled. Anything belonging to an older one must not touch the screen. */
 let current = null;
@@ -39,12 +53,20 @@ let current = null;
 function setState(next) {
   state = next;
   button.dataset.state = next;
-  button.textContent = LABELS[next];
+  button.textContent = LABELS[next === "idle" ? mode : next];
+  $("modes").disabled = next !== "idle";
+  $("type-form").hidden = next !== "typing";
 }
 
 function show(id, text) {
   $(id).textContent = text;
   $(id).hidden = !text;
+}
+
+function showThumbnail(jpeg) {
+  URL.revokeObjectURL($("thumbnail").src);
+  $("thumbnail").src = URL.createObjectURL(jpeg);
+  $("result").hidden = false;
 }
 
 function showTimings({ speech, firstToken, firstAudio }) {
@@ -61,35 +83,61 @@ function showTimings({ speech, firstToken, firstAudio }) {
 function showError(error) {
   const known = error instanceof AppError || error instanceof SpeechError;
   if (!known) console.error(error);
-  show("error", known ? error.message : "Something went wrong. Please try again.");
+  show("error", known ? error.message : `Something went wrong (${error.name}: ${error.message}).`);
 }
 
 // ---------- Camera ----------
 
 const CAMERA_ERRORS = {
   NotAllowedError:
-    "Camera access is blocked. Tap the icon next to the web address, open Permissions, allow Camera, then tap Ask.",
+    "Camera access is blocked. Open the menu next to the web address, allow the camera for this site, then tap the button.",
   NotFoundError: "No camera was found on this device.",
-  NotReadableError: "The camera is busy. Close other apps that use it, then tap Ask.",
+  NotReadableError: "The camera is busy. Close other apps that use it, then tap the button.",
 };
 
+let cameraStarting = null;
+
+/** iOS mutes the camera instead of ending it when something else takes over. */
 function cameraIsLive() {
-  return camera.srcObject?.getVideoTracks()[0]?.readyState === "live";
+  const track = camera.srcObject?.getVideoTracks()[0];
+  return track?.readyState === "live" && !track.muted;
 }
 
-async function startCamera() {
+function startCamera() {
+  cameraStarting ??= openCamera().finally(() => (cameraStarting = null));
+  return cameraStarting;
+}
+
+async function openCamera() {
   if (!navigator.mediaDevices) {
     throw new AppError("The camera only works over HTTPS. Open the https:// address from ngrok.");
   }
+  for (const track of camera.srcObject?.getTracks() ?? []) track.stop();
   try {
-    // Video only: holding the microphone here would block speech recognition on Android.
+    // Video only: Look mode must never ask for the microphone, and holding it here
+    // would block speech recognition on Android.
     camera.srcObject = await navigator.mediaDevices.getUserMedia({
-      video: { facingMode: { ideal: "environment" }, width: { ideal: 1920 }, height: { ideal: 1080 } },
+      video: { facingMode: "environment", width: { ideal: 1920 }, height: { ideal: 1080 } },
     });
+  } catch (error) {
+    const reason = CAMERA_ERRORS[error.name] ?? "The camera didn't start.";
+    throw new AppError(`${reason} (${error.name}: ${error.message})`);
+  }
+  await playCamera();
+}
+
+async function playCamera() {
+  try {
     await camera.play();
   } catch (error) {
-    throw new AppError(CAMERA_ERRORS[error.name] ?? `The camera didn't start (${error.name}).`);
+    throw new AppError(`The camera preview is paused. Tap the button. (${error.name}: ${error.message})`);
   }
+}
+
+/** Phones pause or end the camera in the background, and iOS sometimes after listening. */
+async function wakeCamera() {
+  if (!cameraIsLive()) await startCamera();
+  else if (camera.paused) await playCamera();
 }
 
 /** Grabs the current frame right away; only the JPEG encoding is asynchronous. */
@@ -103,8 +151,12 @@ function captureFrame() {
   canvas.height = Math.round(videoHeight * scale);
   canvas.getContext("2d").drawImage(camera, 0, 0, canvas.width, canvas.height);
 
-  return new Promise((resolve) => {
-    canvas.toBlob(resolve, "image/jpeg", JPEG_QUALITY);
+  return new Promise((resolve, reject) => {
+    canvas.toBlob(
+      (jpeg) => (jpeg ? resolve(jpeg) : reject(new AppError("The phone couldn't save the photo as a JPEG."))),
+      "image/jpeg",
+      JPEG_QUALITY,
+    );
   });
 }
 
@@ -116,6 +168,7 @@ async function callApi(path, options = {}) {
     response = await fetch(path, {
       ...options,
       headers: {
+        ...options.headers,
         authorization: `Bearer ${token}`,
         "x-session-id": sessionId,
         // Without this, ngrok's free plan may answer with its warning page.
@@ -123,15 +176,31 @@ async function callApi(path, options = {}) {
       },
     });
   } catch (error) {
-    if (error.name === "AbortError") throw error;
-    throw new AppError("Can't reach the server. Check that it and ngrok are running on the laptop.");
+    if (options.signal?.aborted) throw error;
+    throw new AppError(`Can't reach the server. Check that it and ngrok are running. (${error.message})`);
   }
   if (response.ok) return response;
 
   const body = await response.json().catch(() => null);
   const message = body?.error ?? `The server isn't available (error ${response.status}).`;
   if (response.status === 401) openTokenDialog(message);
-  throw new AppError(message);
+  throw Object.assign(new AppError(message), { status: response.status });
+}
+
+/** Resolves with null if ElevenLabs isn't set up on the server. */
+async function fetchSpeech(text, signal) {
+  try {
+    const response = await callApi("/api/speak", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ text }),
+      signal,
+    });
+    return await response.blob();
+  } catch (error) {
+    if (error.status === 501) return null;
+    throw error;
+  }
 }
 
 async function* streamAnswer(jpeg, question, signal) {
@@ -147,7 +216,7 @@ async function* streamAnswer(jpeg, question, signal) {
     try {
       chunk = await reader.read();
     } catch (error) {
-      if (error.name === "AbortError") throw error;
+      if (signal.aborted) throw error;
       break;
     }
     if (chunk.done) break;
@@ -166,6 +235,37 @@ async function* streamAnswer(jpeg, question, signal) {
 
 // ---------- One question, start to finish ----------
 
+/** Listens, and falls back to typing. Resolves with null if the user cancels. */
+async function getQuestion(timings) {
+  let problem;
+  try {
+    setState("listening");
+    const startedAt = performance.now();
+    const heard = await speechToText.listen((text) => show("question", text));
+    if (heard) {
+      timings.speech = performance.now() - startedAt;
+      return heard;
+    }
+    problem = "I didn't hear anything.";
+  } catch (error) {
+    if (!(error instanceof SpeechError)) throw error;
+    problem = error.message;
+  }
+  show("error", `${problem} You can type your question instead.`);
+  const typed = await typeQuestion();
+  show("error", "");
+  return typed;
+}
+
+let finishTyping = null;
+
+function typeQuestion() {
+  setState("typing");
+  $("typed").value = "";
+  $("typed").focus();
+  return new Promise((resolve) => (finishTyping = resolve));
+}
+
 async function askQuestion() {
   const run = { abort: new AbortController(), silenced: false };
   current = run;
@@ -173,22 +273,32 @@ async function askQuestion() {
   const timings = {};
 
   for (const id of ["error", "question", "answer", "timings"]) show(id, "");
+  $("result").hidden = true;
 
   try {
     if (!cameraIsLive()) {
       await startCamera();
       return; // Let the user aim first; the next tap asks.
     }
+    if (camera.paused) await playCamera();
 
     const frame = captureFrame();
-    setState("listening");
-    const tappedAt = performance.now();
-    const heard = await speechToText.listen((text) => show("question", text));
-    const askedAt = performance.now();
-    timings.speech = askedAt - tappedAt;
-    showTimings(timings);
+    // Handled here too, so a failure while listening isn't an unhandled rejection.
+    frame.then((jpeg) => isCurrent() && showThumbnail(jpeg)).catch(() => {});
 
-    show("question", heard || `I didn't hear anything, so I asked: ${DEFAULT_QUESTION}`);
+    let question = DEFAULT_QUESTION;
+    let micReleased = Promise.resolve();
+    if (mode === "ask") {
+      question = await getQuestion(timings);
+      micReleased = speechToText.released();
+      if (!question) {
+        $("result").hidden = true;
+        return;
+      }
+      show("question", question);
+    }
+    const askedAt = performance.now();
+    showTimings(timings);
     setState("thinking");
 
     const splitter = createSentenceSplitter();
@@ -196,10 +306,13 @@ async function askQuestion() {
     const speak = (sentence) => {
       if (run.silenced || !isCurrent()) return;
       setState("speaking");
-      const spoken = textToSpeech.speak(sentence, () => {
-        if (timings.firstAudio !== undefined || !isCurrent()) return;
-        timings.firstAudio = performance.now() - askedAt;
-        showTimings(timings);
+      const spoken = micReleased.then(() => {
+        if (run.silenced || !isCurrent()) return;
+        return textToSpeech.speak(sentence, () => {
+          if (timings.firstAudio !== undefined || !isCurrent()) return;
+          timings.firstAudio = performance.now() - askedAt;
+          showTimings(timings);
+        });
       });
       // A voice problem shouldn't hide the answer, so report it and carry on.
       speaking.push(spoken.catch((error) => isCurrent() && showError(error)));
@@ -207,7 +320,7 @@ async function askQuestion() {
 
     let answer = "";
     try {
-      for await (const text of streamAnswer(await frame, heard || DEFAULT_QUESTION, run.abort.signal)) {
+      for await (const text of streamAnswer(await frame, question, run.abort.signal)) {
         if (!isCurrent()) continue; // Keep reading, so the server remembers the whole turn.
         if (timings.firstToken === undefined) {
           timings.firstToken = performance.now() - askedAt;
@@ -219,21 +332,28 @@ async function askQuestion() {
       }
       splitter.flush().forEach(speak);
     } catch (error) {
-      if (isCurrent() && error.name !== "AbortError") showError(error);
+      if (isCurrent() && !run.abort.signal.aborted) showError(error);
     }
     await Promise.all(speaking);
   } catch (error) {
     if (isCurrent()) showError(error);
   } finally {
-    if (isCurrent()) setState("idle");
+    if (isCurrent()) {
+      setState("idle");
+      if (camera.srcObject && camera.paused) camera.play().catch(() => {});
+    }
   }
 }
 
 button.addEventListener("click", () => {
   if (state === "idle") {
+    // Must come first and without waiting: iOS only allows this inside the tap itself.
+    textToSpeech.unlock();
     askQuestion();
   } else if (state === "listening") {
     speechToText.finish();
+  } else if (state === "typing") {
+    finishTyping(null);
   } else if (state === "thinking") {
     current.abort.abort();
   } else if (state === "speaking") {
@@ -242,6 +362,20 @@ button.addEventListener("click", () => {
     textToSpeech.stop();
     setState("idle");
   }
+});
+
+$("type-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const typed = $("typed").value.trim();
+  if (!typed) return;
+  $("typed").blur(); // Closes the keyboard.
+  finishTyping(typed);
+});
+
+$("modes").addEventListener("change", (event) => {
+  mode = event.target.value;
+  localStorage.setItem(MODE_KEY, mode);
+  setState("idle");
 });
 
 // ---------- Access token ----------
@@ -272,11 +406,11 @@ $("token-form").addEventListener("submit", async (event) => {
 
 // ---------- Start ----------
 
-// Android may end the camera while the app is in the background.
+document.querySelector(`#modes input[value="${mode}"]`).checked = true;
+setState("idle");
+
 document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState === "visible" && camera.srcObject && !cameraIsLive()) {
-    startCamera().catch(showError);
-  }
+  if (document.visibilityState === "visible" && camera.srcObject) wakeCamera().catch(showError);
 });
 
 if (token) {

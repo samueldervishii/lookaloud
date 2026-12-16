@@ -1,63 +1,72 @@
 # glasses-mvp
 
-A phone web app that simulates AI smart glasses. Tap the button, ask a question about what the camera sees, and hear Claude's answer.
+A phone web app that simulates AI smart glasses. Tap the button and hear Claude describe what the camera sees, or ask a question about it.
+
+The server runs on Linux. The app is made for Safari on iPhone and also works in Chrome on Android.
 
 ## Set up (once)
 
-You need Node.js 22.18 or newer, a [Claude API key](https://platform.claude.com) and a free [ngrok account](https://dashboard.ngrok.com/signup).
+You need Node.js 22.18 or newer, a [Claude API key](https://platform.claude.com) and [ngrok](https://ngrok.com/download) with a free account.
 
-```powershell
-npm.cmd install
-Copy-Item .env.example .env        # skip if you already have .env, this overwrites it
-winget install --id Ngrok.Ngrok -e
+```bash
+npm ci
+cp -n .env.example .env      # -n keeps an existing .env
+chmod 600 .env
+ngrok config add-authtoken YOUR_NGROK_AUTHTOKEN
 ```
 
 Fill in `.env`. `ACCESS_TOKEN` is a password you make up, at least 12 characters long.
 
-Open a new terminal so it finds ngrok, then connect your account with the authtoken from the [ngrok dashboard](https://dashboard.ngrok.com/get-started/your-authtoken):
-
-```powershell
-ngrok config add-authtoken YOUR_NGROK_AUTHTOKEN
-```
+For a better voice, add an [ElevenLabs](https://elevenlabs.io) API key and the ID of a voice from its Voice Library. Without them, the phone's own voice speaks. It also takes over if ElevenLabs fails, and the screen says why. Don't pick a "Default" voice: ElevenLabs removes those on December 31, 2026.
 
 ## Run
 
 Terminal 1:
 
-```powershell
-npm.cmd start
+```bash
+npm start
 ```
 
 Terminal 2, with the same port as `PORT` in `.env`:
 
-```powershell
+```bash
 ngrok http 3000
 ```
 
-On the phone, open the `https://` address ngrok prints in **Chrome**. Tap **Visit** on ngrok's notice, enter your `ACCESS_TOKEN`, and allow the camera. Chrome asks for the microphone the first time you tap **Ask**.
-
-The camera and microphone only work over HTTPS, which is why ngrok is needed. ngrok's free plan keeps the same address between runs and allows 1 GB and 20,000 requests a month.
+On the phone, open the `https://` address ngrok prints. Tap **Visit Site** on ngrok's notice, enter your `ACCESS_TOKEN`, and allow the camera. The camera and microphone only work over HTTPS, which is why ngrok is needed.
 
 **While ngrok is running, your server is on the public internet.** The access token protects it, so keep it secret, and press Ctrl+C in both terminals when you're done.
 
 ## Using it
 
+The switch at the top picks the mode. The phone remembers it.
+
+- **Look** (default): one tap takes a photo, asks "What am I looking at?" and speaks the answer. It never uses the microphone.
+- **Ask**: one tap takes a photo and listens to your question. It sends when you pause, or right away when you tap again.
+
 | Button | A tap |
 | --- | --- |
-| Ask | takes the photo and starts listening |
-| Listening | stops listening and sends the question now |
+| Look / Ask | starts |
+| Listening | sends the question now |
 | Thinking | cancels |
 | Speaking | stops the audio |
 
-If you say nothing, it asks "What am I looking at?". Reloading the page starts a new conversation.
+If speech recognition is unavailable, blocked or hears nothing, a text box appears instead. Reloading the page starts a new conversation.
 
-Timings: **speech** is how long it listened. **First token** and **first audio** are both counted from the end of listening.
+Timings: **speech** is how long it listened. **First token** and **first audio** are counted from the tap in Look mode, and from the end of the question in Ask mode.
 
 Speech is set to US English. Change `LANGUAGE` in `public/app.js` for another language.
 
+### iPhone problems
+
+- **No sound:** turn off silent mode and turn up the volume while it speaks.
+- **Ask always shows the text box:** turn on Dictation in Settings > General > Keyboard, and allow the microphone for the site.
+- **It asks for the camera every time:** open the page menu next to the address, then the website settings, and set Camera to Allow.
+- **Use a normal Safari tab**, not a Home Screen icon, where speech recognition may be missing.
+
 ## API
 
-Every `/api` request needs the header `Authorization: Bearer <ACCESS_TOKEN>`. The limit is 20 requests a minute per IP address.
+Every `/api` request needs the header `Authorization: Bearer <ACCESS_TOKEN>`. The limit is 20 requests a minute per IP address, unless noted below.
 
 ### `POST /api/ask`
 
@@ -68,8 +77,8 @@ Send `multipart/form-data`:
 
 Optional header `X-Session-Id`: any ID for the device or conversation. The last 5 turns are remembered per ID, until the server restarts.
 
-```powershell
-curl.exe -N http://localhost:3000/api/ask -H "Authorization: Bearer YOUR_TOKEN" -F "image=@photo.jpg" -F "question=What is this?"
+```bash
+curl -N http://localhost:3000/api/ask -H "Authorization: Bearer YOUR_TOKEN" -F "image=@photo.jpg" -F "question=What is this?"
 ```
 
 The answer streams back as one JSON object per line:
@@ -82,6 +91,14 @@ The answer streams back as one JSON object per line:
 
 If Claude fails, the last line is `{"type":"error","message":"..."}` instead of `done`. Requests rejected before reaching Claude get a 4xx status and `{"error":"..."}`.
 
+### `POST /api/speak`
+
+Send JSON with `text`, at most 1000 characters. The answer is an MP3 stream, or status 501 if ElevenLabs isn't set up. The limit is 80 requests a minute.
+
+```bash
+curl http://localhost:3000/api/speak -H "Authorization: Bearer YOUR_TOKEN" -H "Content-Type: application/json" -d '{"text":"Hello"}' -o hello.mp3
+```
+
 ### `GET /api/check`
 
 Returns 204 if the token is right.
@@ -93,16 +110,17 @@ Returns 204 if the token is right.
 | `src/server.ts` | Reads `.env` and starts the server |
 | `src/app.ts` | Routes, token check, limits, streaming |
 | `src/claude.ts` | System prompt, Claude call, error messages |
+| `src/elevenlabs.ts` | Text to speech with ElevenLabs |
 | `src/history.ts` | Last 5 turns per session, in memory |
 | `public/app.js` | Camera, button and the question flow |
-| `public/speech.js` | The `SpeechToText` and `TextToSpeech` interfaces and their browser versions |
+| `public/speech.js` | The `SpeechToText` and `TextToSpeech` interfaces and their versions |
 | `public/sentences.js` | Splits the stream into sentences |
 
 Photos are never written to disk, and only text is kept between turns.
 
-**For the hardware later:** the ESP32-S3 can call `POST /api/ask` as it is. It has no browser speech, so it will also need server-side speech-to-text and text-to-speech.
+**For the hardware later:** the ESP32-S3 can call `POST /api/ask` as it is. It can get the spoken answer from `POST /api/speak`. It has no browser speech recognition, so it will also need server-side speech-to-text.
 
-```powershell
-npm.cmd test           # uses a fake Claude server, so no key or cost
-npm.cmd run typecheck
+```bash
+npm test               # uses a fake Claude server, so no key or cost
+npm run typecheck
 ```

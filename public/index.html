@@ -13,19 +13,40 @@
     <video id="camera" autoplay playsinline muted></video>
 
     <main>
+      <fieldset id="modes">
+        <legend class="sr-only">Mode</legend>
+        <label><input type="radio" name="mode" value="look" checked /><span>Look</span></label>
+        <label><input type="radio" name="mode" value="ask" /><span>Ask</span></label>
+      </fieldset>
       <div id="panel">
         <p id="error" role="alert" hidden></p>
         <p id="question" hidden></p>
-        <p id="answer" hidden></p>
+        <div id="result" hidden>
+          <img id="thumbnail" alt="The photo this answer is about" />
+          <p id="answer" hidden></p>
+        </div>
         <p id="timings" hidden></p>
       </div>
-      <button id="ask" type="button" data-state="idle">Ask</button>
+      <form id="type-form" hidden>
+        <input
+          id="typed"
+          type="text"
+          aria-label="Your question"
+          placeholder="Type your question"
+          maxlength="500"
+          required
+          autocomplete="off"
+          enterkeyhint="send"
+        />
+        <button type="submit">Send</button>
+      </form>
+      <button id="ask" type="button" data-state="idle">Look</button>
     </main>
 
     <dialog id="token-dialog">
       <form id="token-form">
         <label for="token">Access token</label>
-        <p>It's the ACCESS_TOKEN from .env on your laptop. This phone will remember it.</p>
+        <p>It's the ACCESS_TOKEN from .env on the server. This phone will remember it.</p>
         <input
           id="token"
           type="password"

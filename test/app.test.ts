@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { afterEach, beforeEach, test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { buildApp } from "../src/app.ts";
 import { createClaude } from "../src/claude.ts";
+import { createElevenLabs } from "../src/elevenlabs.ts";
 import { startFakeClaude } from "./fake-claude.ts";
 
 const TOKEN = "test-token-1234";
@@ -179,8 +182,9 @@ test("a rejected upload doesn't block the next request", { timeout: 10_000 }, as
   }
 });
 
-test("reports Claude failures clearly, without leaking details or remembering them", async () => {
+test("reports the real reason for Claude failures, without the API key or remembering them", async () => {
   const cases = [
+    [{ status: 400 }, /rejected the request/],
     [{ status: 401 }, /API key/],
     [{ status: 404 }, /MODEL/],
     [{ status: 429 }, /rate limit/],
@@ -193,7 +197,8 @@ test("reports Claude failures clearly, without leaking details or remembering th
     const [event] = await events(await ask());
     assert.equal(event.type, "error");
     assert.match(event.message, expected);
-    assert.doesNotMatch(event.message, /secret detail/);
+    if ("status" in reply) assert.match(event.message, new RegExp(`${reply.status}: reason from Claude`));
+    assert.doesNotMatch(event.message, /fake-key/);
   }
   claude.state.reply = { chunks: ["Fine."] };
   await events(await ask());
@@ -216,5 +221,73 @@ test("serves the app but nothing outside public/", async () => {
   assert.match(await page.text(), /<title>Glasses<\/title>/);
   for (const path of ["/.env", "/.env.example", "/package.json", "/..%2fpackage.json", "/src/server.ts"]) {
     assert.ok((await fetch(url + path)).status >= 400, path);
+  }
+});
+
+test("speaks text with ElevenLabs", async () => {
+  const requests: { url?: string; key: unknown; body: any }[] = [];
+  let reply = { status: 200, body: "mp3 bytes" };
+  const elevenLabs = createServer(async (request, response) => {
+    let body = "";
+    for await (const chunk of request) body += chunk;
+    if (reply.status === 0) return; // Never answers.
+    requests.push({ url: request.url, key: request.headers["xi-api-key"], body: JSON.parse(body) });
+    response.writeHead(reply.status).end(reply.body);
+  });
+  await new Promise<void>((resolve) => elevenLabs.listen(0, "127.0.0.1", resolve));
+
+  const say = (body: unknown, token = TOKEN) =>
+    fetch(`${url}/api/speak`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+
+  try {
+    assert.equal((await say({ text: "Hi" })).status, 501); // Not set up.
+    await app.close();
+    app = await buildApp({
+      accessToken: TOKEN,
+      ask: async function* () {},
+      speak: createElevenLabs({
+        apiKey: "voice-key",
+        voiceId: "voice1",
+        model: "eleven_flash_v2_5",
+        baseURL: `http://127.0.0.1:${(elevenLabs.address() as AddressInfo).port}`,
+      }),
+    });
+    url = await app.listen({ host: "127.0.0.1", port: 0 });
+
+    assert.equal((await say({ text: "Hi" }, "wrong")).status, 401);
+    for (const body of [{}, { text: " " }, { text: 5 }, null, { text: "x".repeat(1001) }]) {
+      assert.equal((await say(body)).status, 400);
+    }
+    assert.equal(requests.length, 0);
+
+    const spoken = await say({ text: "A red mug." });
+    assert.equal(spoken.headers.get("content-type"), "audio/mpeg");
+    assert.equal(await spoken.text(), "mp3 bytes");
+    assert.match(requests[0]!.url!, /^\/v1\/text-to-speech\/voice1\/stream\?/);
+    assert.equal(requests[0]!.key, "voice-key");
+    assert.deepEqual(requests[0]!.body, { text: "A red mug.", model_id: "eleven_flash_v2_5" });
+
+    for (const detail of ["quota reason", { message: "quota reason" }, [{ msg: "quota reason" }]]) {
+      reply = { status: 401, body: JSON.stringify({ detail }) };
+      const failed = await say({ text: "Hi" });
+      assert.equal(failed.status, 502);
+      const { error } = await failed.json();
+      assert.match(error, /401: quota reason/);
+      assert.doesNotMatch(error, /voice-key/);
+    }
+
+    reply = { status: 0, body: "" };
+    const startedAt = performance.now();
+    const stuck = await say({ text: "Hi" });
+    assert.equal(stuck.status, 502);
+    assert.match((await stuck.json()).error, /took too long/);
+    assert.ok(performance.now() - startedAt < 4_000);
+  } finally {
+    elevenLabs.closeAllConnections();
+    elevenLabs.close();
   }
 });
