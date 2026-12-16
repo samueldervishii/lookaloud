@@ -1,3 +1,4 @@
+import { createHud } from "./hud.js";
 import { createSentenceSplitter } from "./sentences.js";
 import {
   createBrowserSpeechToText,
@@ -11,6 +12,7 @@ const LANGUAGE = "en-US";
 const QUESTIONS = {
   look: "What am I looking at?",
   read: "Read out the text in view. If it isn't in English, say which language it is and translate it into English. If it's long, give the main points.",
+  jarvis: "Scan what's in front of me.",
 };
 const MAX_IMAGE_SIDE = 1024;
 const JPEG_QUALITY = 0.8;
@@ -21,9 +23,11 @@ const LABELS = {
   look: "Look",
   read: "Read",
   ask: "Ask",
+  jarvis: "Scan",
   listening: "Listening… tap to send",
   typing: "Cancel",
   thinking: "Thinking… tap to cancel",
+  scanning: "Scanning… tap to cancel",
   speaking: "Speaking… tap to stop",
 };
 
@@ -33,6 +37,8 @@ class AppError extends Error {}
 const $ = (id) => document.getElementById(id);
 const camera = $("camera");
 const button = $("ask");
+
+const hud = createHud($("hud"), camera);
 
 const speechToText = createBrowserSpeechToText(LANGUAGE);
 const textToSpeech = createServerTextToSpeech({
@@ -48,7 +54,7 @@ const sessionId = Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) 
 
 let token = localStorage.getItem(TOKEN_KEY) ?? "";
 let mode = localStorage.getItem(MODE_KEY);
-if (!["look", "read", "ask"].includes(mode)) mode = "look";
+if (!["look", "read", "ask", "jarvis"].includes(mode)) mode = "look";
 let state = "idle";
 /** The question being handled. Anything belonging to an older one must not touch the screen. */
 let current = null;
@@ -58,7 +64,8 @@ let current = null;
 function setState(next) {
   state = next;
   button.dataset.state = next;
-  button.textContent = LABELS[next === "idle" ? mode : next];
+  const scanning = next === "thinking" && mode === "jarvis";
+  button.textContent = LABELS[next === "idle" ? mode : scanning ? "scanning" : next];
   $("modes").disabled = next !== "idle";
   $("type-form").hidden = next !== "typing";
 }
@@ -145,7 +152,7 @@ async function wakeCamera() {
   else if (camera.paused) await playCamera();
 }
 
-/** Grabs the current frame right away; only the JPEG encoding is asynchronous. */
+/** Grabs the current frame right away; only the JPEG encoding is asynchronous, as a promise. */
 function captureFrame() {
   const { videoWidth, videoHeight } = camera;
   if (!videoWidth) throw new AppError("The camera is still starting. Try again in a second.");
@@ -156,13 +163,14 @@ function captureFrame() {
   canvas.height = Math.round(videoHeight * scale);
   canvas.getContext("2d").drawImage(camera, 0, 0, canvas.width, canvas.height);
 
-  return new Promise((resolve, reject) => {
+  const jpeg = new Promise((resolve, reject) => {
     canvas.toBlob(
       (jpeg) => (jpeg ? resolve(jpeg) : reject(new AppError("The phone couldn't save the photo as a JPEG."))),
       "image/jpeg",
       JPEG_QUALITY,
     );
   });
+  return { jpeg, width: canvas.width, height: canvas.height };
 }
 
 // ---------- Server ----------
@@ -208,8 +216,10 @@ async function fetchSpeech(text, signal) {
   }
 }
 
-async function* streamAnswer(jpeg, question, signal) {
+/** Yields the answer in pieces. Jarvis's objects and warnings go to onEvent. */
+async function* streamAnswer(jpeg, question, { jarvis, signal, onEvent }) {
   const form = new FormData();
+  if (jarvis) form.append("mode", "jarvis");
   form.append("question", question);
   form.append("voice", "1"); // The server starts on the voice before we ask for it.
   form.append("image", jpeg, "frame.jpg");
@@ -232,6 +242,8 @@ async function* streamAnswer(jpeg, question, signal) {
     for (const line of lines) {
       const event = JSON.parse(line);
       if (event.type === "text") yield event.text;
+      else if (event.type === "text_done") yield "\n"; // Completes the last sentence.
+      else if (event.type === "object" || event.type === "warning") onEvent(event);
       else if (event.type === "error") throw new AppError(event.message);
       else if (event.type === "done") return;
     }
@@ -280,6 +292,8 @@ async function askQuestion() {
 
   for (const id of ["error", "question", "answer", "timings"]) show(id, "");
   $("result").hidden = true;
+  $("thumbnail").hidden = mode === "jarvis";
+  hud.clear();
 
   try {
     if (!cameraIsLive()) {
@@ -288,9 +302,11 @@ async function askQuestion() {
     }
     if (camera.paused) await playCamera();
 
-    const frame = captureFrame();
+    const photo = captureFrame();
+    const jarvis = mode === "jarvis";
+    if (jarvis) hud.scan(); // Marks the objects in the live picture, so no thumbnail.
     // Handled here too, so a failure while listening isn't an unhandled rejection.
-    frame.then((jpeg) => isCurrent() && showThumbnail(jpeg)).catch(() => {});
+    photo.jpeg.then((jpeg) => isCurrent() && !jarvis && showThumbnail(jpeg)).catch(() => {});
 
     let question = QUESTIONS[mode];
     let micReleased = Promise.resolve();
@@ -324,22 +340,32 @@ async function askQuestion() {
       speaking.push(spoken.catch((error) => isCurrent() && showError(error)));
     };
 
+    const onEvent = (event) => {
+      if (!isCurrent()) return;
+      if (event.type === "object") hud.lock(event, photo);
+      else show("error", event.message);
+    };
+
     let answer = "";
     try {
-      for await (const text of streamAnswer(await frame, question, run.abort.signal)) {
+      const { signal } = run.abort;
+      for await (const text of streamAnswer(await photo.jpeg, question, { jarvis, signal, onEvent })) {
         if (!isCurrent()) continue; // Keep reading, so the server remembers the whole turn.
         if (timings.firstToken === undefined) {
           timings.firstToken = performance.now() - askedAt;
           showTimings(timings);
         }
         answer += text;
+        $("result").hidden = false;
         show("answer", answer);
         splitter.push(text).forEach(speak);
       }
       splitter.flush().forEach(speak);
     } catch (error) {
+      if (isCurrent()) hud.clear();
       if (isCurrent() && !run.abort.signal.aborted) showError(error);
     }
+    if (isCurrent()) hud.endScan();
     await Promise.all(speaking);
   } catch (error) {
     if (isCurrent()) showError(error);
@@ -381,6 +407,8 @@ $("type-form").addEventListener("submit", (event) => {
 $("modes").addEventListener("change", (event) => {
   mode = event.target.value;
   localStorage.setItem(MODE_KEY, mode);
+  document.body.dataset.mode = mode;
+  hud.clear();
   setState("idle");
 });
 
@@ -413,6 +441,7 @@ $("token-form").addEventListener("submit", async (event) => {
 // ---------- Start ----------
 
 document.querySelector(`#modes input[value="${mode}"]`).checked = true;
+document.body.dataset.mode = mode;
 setState("idle");
 
 document.addEventListener("visibilitychange", () => {

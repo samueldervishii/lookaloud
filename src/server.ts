@@ -3,6 +3,7 @@ import { fileURLToPath } from "node:url";
 import { buildApp } from "./app.ts";
 import { createClaude } from "./claude.ts";
 import { createElevenLabs } from "./elevenlabs.ts";
+import { createLocator } from "./locate.ts";
 
 const envFile = fileURLToPath(new URL("../.env", import.meta.url));
 if (existsSync(envFile)) process.loadEnvFile(envFile);
@@ -50,6 +51,7 @@ function openConnection(url: string) {
 const app = await buildApp({
   accessToken,
   ask: createClaude({ apiKey, model, effort }),
+  locate: createLocator({ apiKey, model, effort }),
   speak:
     voiceKey && voiceId
       ? createElevenLabs({ apiKey: voiceKey, voiceId, model: voiceModel })

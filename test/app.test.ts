@@ -4,9 +4,10 @@ import type { AddressInfo } from "node:net";
 import { afterEach, beforeEach, test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { buildApp } from "../src/app.ts";
-import { createClaude } from "../src/claude.ts";
+import { createClaude, withoutThinking } from "../src/claude.ts";
 import { createElevenLabs, SpeakError } from "../src/elevenlabs.ts";
 import { DailyLimit, visitorKey } from "../src/limits.ts";
+import { createLocator, parseObject } from "../src/locate.ts";
 import { startFakeClaude } from "./fake-claude.ts";
 
 const TOKEN = "test-token-1234";
@@ -390,4 +391,65 @@ test("counts a whole IPv6 network as one visitor", () => {
   assert.equal(visitorKey("2a02:26f7:e244:4000:1:2:3:4"), "2a02:26f7:e244:4000");
   assert.notEqual(visitorKey("2a02:26f7:e244:4001::a"), visitorKey("2a02:26f7:e244:4000::a"));
   assert.equal(visitorKey("::1"), "0:0:0:0");
+});
+
+async function scan() {
+  const body = new FormData();
+  body.append("mode", "jarvis");
+  body.append("image", new Blob([JPEG]), "frame.jpg");
+  const headers = { authorization: `Bearer ${TOKEN}` };
+  return events(await fetch(`${url}/api/ask`, { method: "POST", headers, body }));
+}
+
+test("Jarvis mode streams objects next to the answer, and works without them", async () => {
+  const duck = { label: "Duck", note: "yellow", box: [1, 2, 3, 4] as [number, number, number, number] };
+  let fails = false;
+  const modes: unknown[] = [];
+  await restart({
+    ask: async function* ({ jarvis }) {
+      modes.push(jarvis);
+      yield "A duck, sir.";
+    },
+    locate: async function* () {
+      await sleep(100); // Slower than the answer.
+      if (fails) throw new Error("no luck");
+      yield duck;
+    },
+  });
+  assert.deepEqual(await scan(), [
+    { type: "text", text: "A duck, sir." },
+    { type: "text_done" },
+    { type: "object", ...duck },
+    { type: "done" },
+  ]);
+
+  fails = true;
+  const [, , warning, done] = await scan();
+  assert.equal(warning.type, "warning");
+  assert.match(warning.message, /Couldn't mark the objects.*no luck/);
+  assert.equal(done.type, "done");
+
+  assert.deepEqual((await events(await ask())).map((event) => event.type), ["text", "done"]);
+  assert.deepEqual(modes, [true, true, false]);
+});
+
+test("reads objects from Claude line by line and skips everything else", async () => {
+  claude.state.reply = {
+    chunks: ["Here you go:\n10 20 30", " 40 | Duck | yellow toy\n50 60 20 ", "90 | Bad box | x\n1, 2, 3, 4 | Cup"],
+  };
+  const locate = createLocator({
+    apiKey: "fake-key",
+    model: "claude-haiku-5-5",
+    effort: "low",
+    baseURL: claude.baseURL,
+  });
+  const found = [];
+  for await (const object of locate(Buffer.from(JPEG), new AbortController().signal)) found.push(object);
+  assert.deepEqual(found, [
+    { label: "Duck", note: "yellow toy", box: [10, 20, 30, 40] },
+    { label: "Cup", note: "", box: [1, 2, 3, 4] },
+  ]);
+  assert.equal(parseObject("NONE"), undefined);
+  assert.deepEqual(claude.requests[0].thinking, { type: "disabled" });
+  assert.deepEqual(withoutThinking({ apiKey: "", model: "claude-opus-5-5", effort: "low" }), {});
 });

@@ -8,6 +8,7 @@ import Fastify, { type FastifyError, type FastifyRequest } from "fastify";
 import { type Ask, describeError } from "./claude.ts";
 import { type Speak, SpeakError } from "./elevenlabs.ts";
 import { History } from "./history.ts";
+import type { Locate, SeenObject } from "./locate.ts";
 import { DailyLimit, visitorKey } from "./limits.ts";
 import { Voice } from "./voice.ts";
 import { createSentenceSplitter } from "../public/sentences.js";
@@ -41,6 +42,8 @@ const SECURITY_HEADERS = {
 export interface AppOptions {
   accessToken: string;
   ask: Ask;
+  /** Marks objects in Jarvis mode. */
+  locate?: Locate;
   /** Leave out to let clients use their own voice. */
   speak?: Speak;
   /** Called when a question starts to arrive, to open connections before they're needed. */
@@ -54,11 +57,14 @@ export interface AppOptions {
 /** One line of the /api/ask response. */
 type AskEvent =
   | { type: "text"; text: string }
+  | { type: "text_done" }
+  | ({ type: "object" } & SeenObject)
+  | { type: "warning"; message: string }
   | { type: "done" }
   | { type: "error"; message: string };
 
 export async function buildApp(options: AppOptions) {
-  const { accessToken, ask, speak, warmUp, logger = false } = options;
+  const { accessToken, ask, locate, speak, warmUp, logger = false } = options;
   const { requestsPerMinute = 20, questionsPerDay = 200 } = options;
   const history = new History();
   const dailyQuestions = new DailyLimit(questionsPerDay);
@@ -106,9 +112,10 @@ export async function buildApp(options: AppOptions) {
       api.get("/check", async (_request, reply) => reply.code(204).send());
 
       api.post("/ask", async (request, reply) => {
-        const { jpeg, question, wantsVoice } = await readQuestion(request);
+        const { jpeg, question, wantsVoice, jarvis } = await readQuestion(request);
         const sessionId = sessionOf(request);
-        if (!dailyQuestions.take()) {
+        // A Jarvis scan asks Claude twice: for the words and for the objects.
+        if (!dailyQuestions.take(jarvis ? 2 : 1)) {
           throw httpError(429, `Today's limit of ${questionsPerDay} questions is used up.`);
         }
 
@@ -119,25 +126,38 @@ export async function buildApp(options: AppOptions) {
           AbortSignal.timeout(ANSWER_TIMEOUT_MS),
         ]);
 
-        async function* events(): AsyncGenerator<AskEvent> {
+        async function* answerEvents(): AsyncGenerator<AskEvent> {
           let answer = "";
           const splitter = createSentenceSplitter();
           const prepare = (sentence: string) => {
             if (wantsVoice) voice?.prepare(sessionId, sentence);
           };
+          const turns = history.get(sessionId);
+          for await (const text of ask({ jpeg, question, history: turns, jarvis, signal })) {
+            answer += text;
+            splitter.push(text).forEach(prepare);
+            yield { type: "text", text };
+          }
+          splitter.flush().forEach(prepare);
+          history.add(sessionId, { question, answer });
+          // Objects may still follow, and the last sentence shouldn't wait for them.
+          if (jarvis) yield { type: "text_done" };
+        }
+
+        async function* objectEvents(): AsyncGenerator<AskEvent> {
+          if (!jarvis || !locate) return;
           try {
-            for await (const text of ask({
-              jpeg,
-              question,
-              history: history.get(sessionId),
-              signal,
-            })) {
-              answer += text;
-              splitter.push(text).forEach(prepare);
-              yield { type: "text", text };
-            }
-            splitter.flush().forEach(prepare);
-            history.add(sessionId, { question, answer });
+            for await (const object of locate(jpeg, signal)) yield { type: "object", ...object };
+          } catch (error) {
+            if (signal.aborted) return;
+            request.log.error(error);
+            yield { type: "warning", message: `Couldn't mark the objects. ${describeError(error)}` };
+          }
+        }
+
+        async function* events(): AsyncGenerator<AskEvent> {
+          try {
+            yield* merge(answerEvents(), objectEvents());
             yield { type: "done" };
           } catch (error) {
             if (disconnected.signal.aborted) return;
@@ -204,6 +224,7 @@ async function readQuestion(request: FastifyRequest) {
   let jpeg: Buffer | undefined;
   let question = "";
   let wantsVoice = false;
+  let jarvis = false;
 
   // Validate only after the loop: leaving it early keeps the rest of the upload unread,
   // which blocks the connection for the client's next request.
@@ -215,6 +236,8 @@ async function readQuestion(request: FastifyRequest) {
       question = String(part.value).trim();
     } else if (part.fieldname === "voice") {
       wantsVoice = part.value === "1";
+    } else if (part.fieldname === "mode") {
+      jarvis = part.value === "jarvis";
     }
   }
 
@@ -225,7 +248,22 @@ async function readQuestion(request: FastifyRequest) {
   if (!jpeg.subarray(0, 3).equals(Buffer.from([0xff, 0xd8, 0xff]))) {
     throw httpError(400, "The image must be a JPEG.");
   }
-  return { jpeg, question: question || DEFAULT_QUESTION, wantsVoice };
+  return { jpeg, question: question || DEFAULT_QUESTION, wantsVoice, jarvis };
+}
+
+/** Passes on items from all sources as they come. Fails as soon as one source fails. */
+async function* merge<T>(...sources: AsyncGenerator<T>[]): AsyncGenerator<T> {
+  const next = (source: AsyncGenerator<T>) =>
+    source.next().then((result) => ({ source, result }));
+  const waiting = new Map(sources.map((source) => [source, next(source)]));
+  while (waiting.size > 0) {
+    const { source, result } = await Promise.race(waiting.values());
+    if (result.done) waiting.delete(source);
+    else {
+      waiting.set(source, next(source));
+      yield result.value;
+    }
+  }
 }
 
 async function* toLines(events: AsyncIterable<AskEvent>) {
