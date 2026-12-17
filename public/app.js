@@ -1,3 +1,4 @@
+import { createHistory } from "./history.js";
 import { createHud } from "./hud.js";
 import { createSentenceSplitter } from "./sentences.js";
 import {
@@ -48,6 +49,7 @@ const textToSpeech = createServerTextToSpeech({
 });
 
 // Reloading the page starts a new conversation.
+const history = createHistory();
 const sessionId = Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) =>
   byte.toString(16).padStart(2, "0"),
 ).join("");
@@ -122,7 +124,7 @@ function startCamera() {
 
 async function openCamera() {
   if (!navigator.mediaDevices) {
-    throw new AppError("The camera only works over HTTPS. Open the https:// address from ngrok.");
+    throw new AppError("The camera only works over HTTPS. Open the address that starts with https://.");
   }
   for (const track of camera.srcObject?.getTracks() ?? []) track.stop();
   try {
@@ -190,7 +192,7 @@ async function callApi(path, options = {}) {
     });
   } catch (error) {
     if (options.signal?.aborted) throw error;
-    throw new AppError(`Can't reach the server. Check that it and ngrok are running. (${error.message})`);
+    throw new AppError(`Can't reach the server. Check your internet connection and that the server is running. (${error.message})`);
   }
   if (response.ok) return response;
 
@@ -221,6 +223,7 @@ async function* streamAnswer(jpeg, question, { friday, signal, onEvent }) {
   const form = new FormData();
   if (friday) form.append("mode", "friday");
   form.append("question", question);
+  form.append("history", JSON.stringify(history.turns()));
   form.append("voice", "1"); // The server starts on the voice before we ask for it.
   form.append("image", jpeg, "frame.jpg");
   const response = await callApi("/api/ask", { method: "POST", body: form, signal });
@@ -351,17 +354,18 @@ async function askQuestion() {
     try {
       const { signal } = run.abort;
       for await (const text of streamAnswer(await photo.jpeg, question, { friday, signal, onEvent })) {
-        if (!isCurrent()) continue; // Keep reading, so the server remembers the whole turn.
+        answer += text;
+        if (!isCurrent()) continue; // Keep reading, to remember the whole turn.
         if (timings.firstToken === undefined) {
           timings.firstToken = performance.now() - askedAt;
           showTimings(timings);
         }
-        answer += text;
         $("result").hidden = false;
         show("answer", answer);
         splitter.push(text).forEach(speak);
       }
       splitter.flush().forEach(speak);
+      history.add(question, answer);
     } catch (error) {
       if (isCurrent()) hud.clear();
       if (isCurrent() && !run.abort.signal.aborted) showError(error);

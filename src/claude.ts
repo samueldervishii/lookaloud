@@ -117,13 +117,13 @@ export function describeError(error: unknown): string {
 
 function hint(error: unknown): string {
   if (error instanceof Anthropic.AuthenticationError) {
-    return "Claude rejected the API key. Check ANTHROPIC_API_KEY in .env and restart the server.";
+    return "Claude rejected the API key. Check ANTHROPIC_API_KEY on the server.";
   }
   if (error instanceof Anthropic.PermissionDeniedError) {
     return "This API key isn't allowed to use that model.";
   }
   if (error instanceof Anthropic.NotFoundError) {
-    return "Claude doesn't know that model. Check MODEL in .env.";
+    return "Claude doesn't know that model. Check MODEL on the server.";
   }
   if (error instanceof Anthropic.RateLimitError) {
     return "Claude's rate limit was reached. Wait a moment and try again.";

@@ -6,7 +6,7 @@ The server runs on Linux. The app is made for Safari on iPhone and also works in
 
 ## Set up (once)
 
-You need Node.js 22.18 or newer, a [Claude API key](https://platform.claude.com) and [ngrok](https://ngrok.com/download) with a free account.
+You need Node.js 24, a [Claude API key](https://platform.claude.com) and [ngrok](https://ngrok.com/download) with a free account.
 
 ```bash
 npm ci
@@ -39,12 +39,25 @@ On the phone, open the `https://` address ngrok prints. Tap **Visit Site** on ng
 
 **While ngrok is running, your server is on the public internet.** Press Ctrl+C in both terminals when you're done.
 
+## Run on Vercel instead
+
+This gives the app a permanent `https://` address, without ngrok or your own computer. It's made to fit the free Hobby plan, which is for personal, non-commercial use.
+
+1. Set spending limits in the Claude Console and on the ElevenLabs key first. Unlike with ngrok, the app is online all the time.
+2. In Vercel, import this repository and add `ANTHROPIC_API_KEY`, `ACCESS_TOKEN` and the `ELEVENLABS_` settings from `.env.example` as environment variables. The server refuses an easy to guess `ACCESS_TOKEN` there.
+3. In the project's Storage tab, create an Upstash Redis database on the free plan, in the same region as the project's functions. This adds `KV_REST_API_URL` and `KV_REST_API_TOKEN`.
+4. Redeploy. Until Redis is connected, the server refuses to start, because the limits wouldn't work without it.
+
+From then on, every push to `master` goes live. If the app doesn't start, the project's logs say what's missing.
+
+Going over the free plan's limits can pause everything in the Vercel account, not only this app.
+
 ## Security
 
 - The access token is the only thing that keeps strangers out, so use a long random one. The server warns at startup if it looks easy to guess. To lock out a lost phone, change it and restart.
-- `DAILY_QUESTIONS` (200 by default) limits the cost per day for everyone together, and the ElevenLabs voice stops at 300 characters per allowed question. Both counts restart with the server, so also set spending limits in the Claude Console and on the ElevenLabs key.
-- API keys stay on the server. Photos are sent to Anthropic and the answer text to ElevenLabs. The server doesn't store or log either.
-- Traffic passes through ngrok, which handles the HTTPS connection.
+- `DAILY_QUESTIONS` (200 by default) limits the cost per day for everyone together, and the ElevenLabs voice stops at 300 characters per allowed question. On your own computer both counts restart with the server. On Vercel they're kept in Redis and reset at midnight UTC, and if Redis can't be reached, questions are refused. Also set spending limits in the Claude Console and on the ElevenLabs key.
+- API keys stay on the server. Photos are sent to Anthropic and the answer text to ElevenLabs. The server doesn't store or log either. On Vercel, the visitor's IP address is kept in Redis for a minute, for the rate limit.
+- Traffic passes through ngrok or Vercel, which handles the HTTPS connection.
 
 ## Using it
 
@@ -85,12 +98,13 @@ Every `/api` request needs the header `Authorization: Bearer <ACCESS_TOKEN>`. Th
 
 Send `multipart/form-data`:
 
-- `image`: a JPEG, at most 2 MB
+- `image`: a JPEG, at most 1 MB
 - `question`: text, at most 500 characters. Optional.
 - `voice`: `1` if you will get the answer's sentences from `/api/speak`. The server then starts on them early. Optional.
+- `history`: the earlier turns, oldest first, as JSON: `[{"question":"...","answer":"..."}]`. At most 5 turns, with answers of at most 4000 characters. Optional.
 - `mode`: `friday` for a Friday scan, which counts as 2 questions towards the daily limit. Optional.
 
-Optional header `X-Session-Id`: any ID for the device or conversation. The last 5 turns are remembered per ID, until the server restarts.
+Optional header `X-Session-Id`: any ID for the device or conversation. Without `history`, the server remembers the last 5 turns per ID until it restarts. Don't rely on that on Vercel, where the next request may reach another copy of the server.
 
 ```bash
 curl -N http://localhost:3000/api/ask -H "Authorization: Bearer YOUR_TOKEN" -F "image=@photo.jpg" -F "question=What is this?"
@@ -111,7 +125,7 @@ A Friday scan also sends these lines, in any order between the text. `box` is le
 {"type":"text_done"}
 ```
 
-If Claude fails, the last line is `{"type":"error","message":"..."}` instead of `done`. Requests rejected before reaching Claude get a 4xx status and `{"error":"..."}`.
+If Claude fails, the last line is `{"type":"error","message":"..."}` instead of `done`. Requests rejected before reaching Claude get a 4xx status, or 503 if Redis is down, and `{"error":"..."}`.
 
 ### `POST /api/speak`
 
@@ -129,14 +143,17 @@ Returns 204 if the token is right.
 
 | File | What it does |
 | --- | --- |
-| `src/server.ts` | Reads `.env` and starts the server |
-| `src/app.ts` | Routes, token check, limits, streaming |
+| `src/server.ts` | Reads `.env` and starts the server. Vercel starts this file too |
+| `src/config.ts` | Checks the settings |
+| `src/build-app.ts` | Routes, token check, limits, streaming |
 | `src/claude.ts` | System prompt, Claude call, error messages |
 | `src/elevenlabs.ts` | Text to speech with ElevenLabs |
 | `src/locate.ts` | Finds objects and their positions for Friday |
 | `src/voice.ts` | Prepares the voice for each sentence early |
 | `src/limits.ts` | Daily limits, and who counts as one visitor |
-| `src/history.ts` | Last 5 turns per session, in memory |
+| `src/redis.ts` | Talks to Upstash Redis |
+| `src/history.ts` | Last 5 turns of clients that don't send `history`, in memory |
+| `public/history.js` | Last 5 turns, kept on the phone |
 | `public/app.js` | Camera, button and the question flow |
 | `public/speech.js` | The `SpeechToText` and `TextToSpeech` interfaces and their versions |
 | `public/hud.js` | Draws Friday's display over the camera |

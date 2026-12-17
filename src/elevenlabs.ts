@@ -15,7 +15,7 @@ export interface ElevenLabsOptions {
 const HINTS: Record<number, string> = {
   401: "ElevenLabs rejected the API key or the account is out of credits.",
   402: "ElevenLabs needs a paid plan for this voice.",
-  404: "ElevenLabs doesn't know that voice. Check ELEVENLABS_VOICE_ID in .env.",
+  404: "ElevenLabs doesn't know that voice. Check ELEVENLABS_VOICE_ID on the server.",
   429: "ElevenLabs is getting too many requests.",
 };
 

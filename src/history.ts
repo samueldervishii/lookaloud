@@ -1,9 +1,9 @@
+import { MAX_TURNS } from "../public/history.js";
 import type { Turn } from "./claude.ts";
 
-const MAX_TURNS = 5;
 const MAX_SESSIONS = 50;
 
-/** Recent turns per session, in memory only. Photos are never kept. */
+/** Recent turns of clients that don't send them along, in memory only. Photos are never kept. */
 export class History {
   #sessions = new Map<string, Turn[]>();
 

@@ -5,17 +5,22 @@ import multipart from "@fastify/multipart";
 import rateLimit from "@fastify/rate-limit";
 import fastifyStatic from "@fastify/static";
 import Fastify, { type FastifyError, type FastifyRequest } from "fastify";
-import { type Ask, describeError } from "./claude.ts";
+import { type Ask, describeError, type Turn } from "./claude.ts";
 import { type Speak, SpeakError } from "./elevenlabs.ts";
 import { History } from "./history.ts";
 import type { Locate, SeenObject } from "./locate.ts";
-import { DailyLimit, visitorKey } from "./limits.ts";
+import { DailyLimit, type Limit, SharedDailyLimit, sharedRateLimitStore, visitorKey } from "./limits.ts";
+import { type Redis, RedisError } from "./redis.ts";
 import { Voice } from "./voice.ts";
+import { MAX_ANSWER_CHARS, MAX_TURNS } from "../public/history.js";
 import { createSentenceSplitter } from "../public/sentences.js";
 
 const DEFAULT_QUESTION = "What am I looking at?";
-const MAX_IMAGE_BYTES = 2 * 1024 * 1024;
+/** The app's photos stay under 0.7 MB. 200 a day of this size fit in Vercel's free 10 GB a month. */
+const MAX_IMAGE_BYTES = 1024 * 1024;
 const MAX_QUESTION_CHARS = 500;
+/** Room for the earlier turns, also in scripts that need 3 bytes per character. */
+const MAX_FIELD_BYTES = 80 * 1024;
 const ANSWER_TIMEOUT_MS = 45_000;
 const MAX_SPEECH_CHARS = 1000;
 /** Most answers are about 150 characters, so this leaves room for longer ones. */
@@ -23,8 +28,11 @@ const SPEECH_CHARS_PER_QUESTION = 300;
 /** Answers are spoken one sentence at a time, so speech needs more requests than questions. */
 const SPEECH_REQUESTS_PER_QUESTION = 4;
 
-/** The page may only load its own files and talk to its own server. */
-const SECURITY_HEADERS = {
+/**
+ * The page may only load its own files and talk to its own server.
+ * vercel.json repeats these for anything Vercel answers without this server. A test compares them.
+ */
+export const SECURITY_HEADERS = {
   "content-security-policy":
     "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; " +
     "img-src 'self' blob: data:; media-src 'self' blob: data:; " +
@@ -48,6 +56,10 @@ export interface AppOptions {
   speak?: Speak;
   /** Called when a question starts to arrive, to open connections before they're needed. */
   warmUp?: () => void;
+  /** Keeps the limits, for when several copies of the server run. Left out, memory does. */
+  redis?: Redis;
+  /** Believes Vercel about who the visitor is. */
+  onVercel?: boolean;
   requestsPerMinute?: number;
   /** For all visitors together. */
   questionsPerDay?: number;
@@ -64,21 +76,24 @@ type AskEvent =
   | { type: "error"; message: string };
 
 export async function buildApp(options: AppOptions) {
-  const { accessToken, ask, locate, speak, warmUp, logger = false } = options;
+  const { accessToken, ask, locate, speak, warmUp, redis, onVercel = false, logger = false } = options;
   const { requestsPerMinute = 20, questionsPerDay = 200 } = options;
   const history = new History();
-  const dailyQuestions = new DailyLimit(questionsPerDay);
+  const dailyLimit = (name: string, max: number): Limit =>
+    redis ? new SharedDailyLimit(redis, name, max) : new DailyLimit(max);
+  const dailyQuestions = dailyLimit("questions", questionsPerDay);
   const voice =
-    speak && new Voice(speak, new DailyLimit(questionsPerDay * SPEECH_CHARS_PER_QUESTION));
+    speak && new Voice(speak, dailyLimit("voice", questionsPerDay * SPEECH_CHARS_PER_QUESTION));
 
-  // ngrok connects from this machine, so trust its X-Forwarded-For header.
-  // That makes the rate limit count each real visitor separately.
-  const app = Fastify({ logger, trustProxy: "loopback" });
+  // The rate limit must count each real visitor separately, so it needs X-Forwarded-For.
+  // ngrok connects from this machine. Vercel replaces any header that a visitor made up.
+  const app = Fastify({ logger, trustProxy: onVercel || "loopback" });
 
   app.setErrorHandler<FastifyError>((error, request, reply) => {
     const status = error.statusCode ?? 500;
     if (status >= 500) request.log.error(error);
-    const message = status >= 500 ? "Something went wrong on the server." : error.message;
+    const safe = status < 500 || error instanceof RedisError;
+    const message = safe ? error.message : "Something went wrong on the server.";
     return reply.code(status).send({ error: message });
   });
 
@@ -97,9 +112,10 @@ export async function buildApp(options: AppOptions) {
         max: requestsPerMinute,
         timeWindow: "1 minute",
         keyGenerator: (request) => visitorKey(request.ip),
+        ...(redis && { store: sharedRateLimitStore(redis) }),
       });
       await api.register(multipart, {
-        limits: { files: 1, fileSize: MAX_IMAGE_BYTES, fields: 4, fieldSize: 4096 },
+        limits: { files: 1, fileSize: MAX_IMAGE_BYTES, fields: 5, fieldSize: MAX_FIELD_BYTES },
       });
 
       // preParsing runs before the body is read, so strangers can't make us buffer uploads.
@@ -112,10 +128,10 @@ export async function buildApp(options: AppOptions) {
       api.get("/check", async (_request, reply) => reply.code(204).send());
 
       api.post("/ask", async (request, reply) => {
-        const { jpeg, question, wantsVoice, friday } = await readQuestion(request);
+        const { jpeg, question, turns, wantsVoice, friday } = await readQuestion(request);
         const sessionId = sessionOf(request);
         // A Friday scan asks Claude twice: for the words and for the objects.
-        if (!dailyQuestions.take(friday ? 2 : 1)) {
+        if (!(await dailyQuestions.take(friday ? 2 : 1))) {
           throw httpError(429, `Today's limit of ${questionsPerDay} questions is used up.`);
         }
 
@@ -132,14 +148,14 @@ export async function buildApp(options: AppOptions) {
           const prepare = (sentence: string) => {
             if (wantsVoice) voice?.prepare(sessionId, sentence);
           };
-          const turns = history.get(sessionId);
-          for await (const text of ask({ jpeg, question, history: turns, friday, signal })) {
+          const earlier = turns ?? history.get(sessionId);
+          for await (const text of ask({ jpeg, question, history: earlier, friday, signal })) {
             answer += text;
             splitter.push(text).forEach(prepare);
             yield { type: "text", text };
           }
           splitter.flush().forEach(prepare);
-          history.add(sessionId, { question, answer });
+          if (!turns) history.add(sessionId, { question, answer });
           // Objects may still follow, and the last sentence shouldn't wait for them.
           if (friday) yield { type: "text_done" };
         }
@@ -223,6 +239,7 @@ export async function buildApp(options: AppOptions) {
 async function readQuestion(request: FastifyRequest) {
   let jpeg: Buffer | undefined;
   let question = "";
+  let historyField: string | undefined;
   let wantsVoice = false;
   let friday = false;
 
@@ -234,6 +251,8 @@ async function readQuestion(request: FastifyRequest) {
       if (part.fieldname === "image") jpeg = data;
     } else if (part.fieldname === "question") {
       question = String(part.value).trim();
+    } else if (part.fieldname === "history") {
+      historyField = String(part.value);
     } else if (part.fieldname === "voice") {
       wantsVoice = part.value === "1";
     } else if (part.fieldname === "mode") {
@@ -244,11 +263,30 @@ async function readQuestion(request: FastifyRequest) {
   if (question.length > MAX_QUESTION_CHARS) {
     throw httpError(400, `The question is longer than ${MAX_QUESTION_CHARS} characters.`);
   }
+  // Undefined for clients that leave it to the server to remember them.
+  const turns = historyField === undefined ? undefined : parseHistory(historyField);
   if (!jpeg) throw httpError(400, 'Missing the "image" file.');
   if (!jpeg.subarray(0, 3).equals(Buffer.from([0xff, 0xd8, 0xff]))) {
     throw httpError(400, "The image must be a JPEG.");
   }
-  return { jpeg, question: question || DEFAULT_QUESTION, wantsVoice, friday };
+  return { jpeg, question: question || DEFAULT_QUESTION, turns, wantsVoice, friday };
+}
+
+function parseHistory(json: string): Turn[] {
+  const isText = (value: unknown, maxLength: number) =>
+    typeof value === "string" && value.trim() !== "" && value.length <= maxLength;
+  let turns: unknown;
+  try {
+    turns = JSON.parse(json);
+  } catch {} // Not a list either, so it's rejected below.
+  if (
+    !Array.isArray(turns) ||
+    turns.length > MAX_TURNS ||
+    !turns.every((turn) => isText(turn?.question, MAX_QUESTION_CHARS) && isText(turn?.answer, MAX_ANSWER_CHARS))
+  ) {
+    throw httpError(400, `The "history" must be JSON with at most ${MAX_TURNS} earlier turns.`);
+  }
+  return turns.map(({ question, answer }) => ({ question, answer }));
 }
 
 /** Passes on items from all sources as they come. Fails as soon as one source fails. */

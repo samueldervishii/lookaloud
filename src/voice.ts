@@ -1,5 +1,5 @@
 import { type Speak, SpeakError } from "./elevenlabs.ts";
-import type { DailyLimit } from "./limits.ts";
+import type { Limit } from "./limits.ts";
 
 /** ElevenLabs normally replies within half a second. After this, the phone's own voice is faster. */
 const REPLY_TIMEOUT_MS = 3_000;
@@ -9,10 +9,10 @@ const KEEP_PREPARED_MS = 30_000;
 /** Makes MP3s, and can start on a sentence before the client asks for it. */
 export class Voice {
   #speak: Speak;
-  #dailyCharacters: DailyLimit;
+  #dailyCharacters: Limit;
   #prepared = new Map<string, Promise<Buffer>>();
 
-  constructor(speak: Speak, dailyCharacters: DailyLimit) {
+  constructor(speak: Speak, dailyCharacters: Limit) {
     this.#speak = speak;
     this.#dailyCharacters = dailyCharacters;
   }
@@ -38,9 +38,14 @@ export class Voice {
   }
 
   async #make(text: string): Promise<Buffer> {
-    if (!this.#dailyCharacters.take(text.length)) {
-      throw new SpeakError("Today's limit for the ElevenLabs voice is used up.");
+    let allowed: boolean;
+    try {
+      allowed = await this.#dailyCharacters.take(text.length);
+    } catch (error) {
+      throw new SpeakError((error as Error).message, { cause: error });
     }
+    if (!allowed) throw new SpeakError("Today's limit for the ElevenLabs voice is used up.");
+
     const noReply = new AbortController();
     const timer = setTimeout(() => noReply.abort(), REPLY_TIMEOUT_MS);
     const signal = AbortSignal.any([noReply.signal, AbortSignal.timeout(TOTAL_TIMEOUT_MS)]);

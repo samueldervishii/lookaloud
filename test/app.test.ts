@@ -3,7 +3,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterEach, beforeEach, test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
-import { buildApp } from "../src/app.ts";
+import { buildApp } from "../src/build-app.ts";
 import { createClaude, withoutThinking } from "../src/claude.ts";
 import { createElevenLabs, SpeakError } from "../src/elevenlabs.ts";
 import { DailyLimit, visitorKey } from "../src/limits.ts";
@@ -47,12 +47,14 @@ interface AskOptions {
   image?: Uint8Array<ArrayBuffer> | null;
   token?: string;
   session?: string;
+  history?: string;
   signal?: AbortSignal;
 }
 
-function ask({ question, image = JPEG, token = TOKEN, session, signal }: AskOptions = {}) {
+function ask({ question, image = JPEG, token = TOKEN, session, history, signal }: AskOptions = {}) {
   const body = new FormData();
   if (question !== undefined) body.append("question", question);
+  if (history !== undefined) body.append("history", history);
   if (image) body.append("image", new Blob([image], { type: "image/jpeg" }), "frame.jpg");
   const headers: Record<string, string> = { authorization: `Bearer ${token}` };
   if (session) headers["x-session-id"] = session;
@@ -127,6 +129,54 @@ test("remembers the last 5 turns per session, without photos", async () => {
   assert.equal(claude.requests.at(-1).messages.length, 1);
 });
 
+test("uses the earlier turns that the phone sends instead of its own memory", async () => {
+  await events(await ask({ question: "Remembered by the server", session: "a" }));
+
+  const turns = Array.from({ length: 5 }, (_, n) => ({ question: `Q${n}`, answer: "字".repeat(4000) }));
+  const answer = await events(await ask({ question: "And now?", session: "a", history: JSON.stringify(turns) }));
+  assert.equal(answer.at(-1).type, "done");
+  const { messages } = claude.requests.at(-1);
+  assert.equal(messages.length, 11);
+  assert.deepEqual(messages.slice(0, 2), [
+    { role: "user", content: "Q0" },
+    { role: "assistant", content: turns[0]!.answer },
+  ]);
+
+  // Nothing yet is an answer too: a reloaded page starts over.
+  await events(await ask({ session: "a", history: "[]" }));
+  assert.equal(claude.requests.at(-1).messages.length, 1);
+  // The server's own memory is untouched by all that.
+  await events(await ask({ session: "a" }));
+  assert.equal(claude.requests.at(-1).messages.length, 3);
+});
+
+test("rejects broken history before calling Claude", async () => {
+  const turn = { question: "Q", answer: "A" };
+  const broken = [
+    "not json",
+    "null",
+    "{}",
+    "[null]",
+    JSON.stringify([{ question: "Q" }]),
+    JSON.stringify([{ question: "Q", answer: " " }]),
+    JSON.stringify([{ question: "Q", answer: ["A"] }]),
+    JSON.stringify([{ question: "x".repeat(501), answer: "A" }]),
+    JSON.stringify([{ question: "Q", answer: "x".repeat(4001) }]),
+    JSON.stringify(Array(6).fill(turn)),
+    "x".repeat(100_000),
+  ];
+  for (const history of broken) {
+    const response = await ask({ history });
+    assert.equal(response.status, 400, history.slice(0, 50));
+    assert.match((await response.json()).error, /"history" must be JSON/);
+  }
+  assert.equal(claude.requests.length, 0);
+
+  // Anything extra in a turn isn't passed on.
+  await events(await ask({ history: JSON.stringify([{ ...turn, role: "system" }]) }));
+  assert.deepEqual(claude.requests.at(-1).messages[0], { role: "user", content: "Q" });
+});
+
 test("rejects every API request without the right token", async () => {
   const attempts = [
     await ask({ token: "wrong" }),
@@ -163,7 +213,7 @@ test("rate limits wrong tokens too, and counts each visitor separately", async (
 });
 
 test("rejects bad uploads before calling Claude", async () => {
-  const tooBig = new Uint8Array(2 * 1024 * 1024 + 1);
+  const tooBig = new Uint8Array(1024 * 1024 + 1);
   tooBig.set(JPEG);
   const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47]);
   assert.equal((await ask({ image: tooBig })).status, 413);
@@ -175,7 +225,7 @@ test("rejects bad uploads before calling Claude", async () => {
 });
 
 test("a rejected upload doesn't block the next request", { timeout: 10_000 }, async () => {
-  const image = new Uint8Array(1024 * 1024);
+  const image = new Uint8Array(1024 * 1024 - 1);
   image.set(JPEG);
   for (let n = 0; n < 5; n++) {
     assert.equal((await ask({ image, question: "x".repeat(5000) })).status, 400);
