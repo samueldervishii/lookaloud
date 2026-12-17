@@ -1,8 +1,13 @@
 import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { afterEach, beforeEach, test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { buildApp } from "../src/app.ts";
-import { createClaude } from "../src/claude.ts";
+import { createClaude, withoutThinking } from "../src/claude.ts";
+import { createElevenLabs, SpeakError } from "../src/elevenlabs.ts";
+import { DailyLimit, visitorKey } from "../src/limits.ts";
+import { createLocator, parseObject } from "../src/locate.ts";
 import { startFakeClaude } from "./fake-claude.ts";
 
 const TOKEN = "test-token-1234";
@@ -179,8 +184,9 @@ test("a rejected upload doesn't block the next request", { timeout: 10_000 }, as
   }
 });
 
-test("reports Claude failures clearly, without leaking details or remembering them", async () => {
+test("reports the real reason for Claude failures, without the API key or remembering them", async () => {
   const cases = [
+    [{ status: 400 }, /rejected the request/],
     [{ status: 401 }, /API key/],
     [{ status: 404 }, /MODEL/],
     [{ status: 429 }, /rate limit/],
@@ -193,7 +199,8 @@ test("reports Claude failures clearly, without leaking details or remembering th
     const [event] = await events(await ask());
     assert.equal(event.type, "error");
     assert.match(event.message, expected);
-    assert.doesNotMatch(event.message, /secret detail/);
+    if ("status" in reply) assert.match(event.message, new RegExp(`${reply.status}: reason from Claude`));
+    assert.doesNotMatch(event.message, /fake-key/);
   }
   claude.state.reply = { chunks: ["Fine."] };
   await events(await ask());
@@ -217,4 +224,237 @@ test("serves the app but nothing outside public/", async () => {
   for (const path of ["/.env", "/.env.example", "/package.json", "/..%2fpackage.json", "/src/server.ts"]) {
     assert.ok((await fetch(url + path)).status >= 400, path);
   }
+});
+
+test("speaks text with ElevenLabs", async () => {
+  const requests: { url?: string; key: unknown; body: any }[] = [];
+  let reply = { status: 200, body: "mp3 bytes" };
+  const elevenLabs = createServer(async (request, response) => {
+    let body = "";
+    for await (const chunk of request) body += chunk;
+    if (reply.status === 0) return; // Never answers.
+    requests.push({ url: request.url, key: request.headers["xi-api-key"], body: JSON.parse(body) });
+    response.writeHead(reply.status).end(reply.body);
+  });
+  await new Promise<void>((resolve) => elevenLabs.listen(0, "127.0.0.1", resolve));
+
+  const say = (body: unknown, token = TOKEN) =>
+    fetch(`${url}/api/speak`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+
+  try {
+    assert.equal((await say({ text: "Hi" })).status, 501); // Not set up.
+    await app.close();
+    app = await buildApp({
+      accessToken: TOKEN,
+      ask: async function* () {},
+      speak: createElevenLabs({
+        apiKey: "voice-key",
+        voiceId: "voice1",
+        model: "eleven_flash_v2_5",
+        baseURL: `http://127.0.0.1:${(elevenLabs.address() as AddressInfo).port}`,
+      }),
+    });
+    url = await app.listen({ host: "127.0.0.1", port: 0 });
+
+    assert.equal((await say({ text: "Hi" }, "wrong")).status, 401);
+    for (const body of [{}, { text: " " }, { text: 5 }, null, { text: "x".repeat(1001) }]) {
+      assert.equal((await say(body)).status, 400);
+    }
+    assert.equal(requests.length, 0);
+
+    const spoken = await say({ text: "A red mug." });
+    assert.equal(spoken.headers.get("content-type"), "audio/mpeg");
+    assert.equal(await spoken.text(), "mp3 bytes");
+    assert.match(requests[0]!.url!, /^\/v1\/text-to-speech\/voice1\/stream\?/);
+    assert.equal(requests[0]!.key, "voice-key");
+    assert.deepEqual(requests[0]!.body, { text: "A red mug.", model_id: "eleven_flash_v2_5" });
+
+    for (const detail of ["quota reason", { message: "quota reason" }, [{ msg: "quota reason" }]]) {
+      reply = { status: 401, body: JSON.stringify({ detail }) };
+      const failed = await say({ text: "Hi" });
+      assert.equal(failed.status, 502);
+      const { error } = await failed.json();
+      assert.match(error, /401: quota reason/);
+      assert.doesNotMatch(error, /voice-key/);
+    }
+
+    reply = { status: 0, body: "" };
+    const startedAt = performance.now();
+    const stuck = await say({ text: "Hi" });
+    assert.equal(stuck.status, 502);
+    assert.match((await stuck.json()).error, /took too long/);
+    assert.ok(performance.now() - startedAt < 4_000);
+  } finally {
+    elevenLabs.closeAllConnections();
+    elevenLabs.close();
+  }
+});
+
+async function restart(options: Partial<Parameters<typeof buildApp>[0]>) {
+  await app.close();
+  app = await buildApp({
+    accessToken: TOKEN,
+    requestsPerMinute: 1000,
+    ask: async function* () {
+      yield "A red mug. It looks";
+      yield " full.";
+    },
+    ...options,
+  });
+  url = await app.listen({ host: "127.0.0.1", port: 0 });
+}
+
+function say(text: string, session: string) {
+  return fetch(`${url}/api/speak`, {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${TOKEN}`,
+      "content-type": "application/json",
+      "x-session-id": session,
+    },
+    body: JSON.stringify({ text }),
+  });
+}
+
+test("prepares the voice while answering, and only for clients that want it", async () => {
+  const spoken: string[] = [];
+  await restart({
+    speak: async (text) => {
+      spoken.push(text);
+      return new Blob([`mp3 of ${text}`]).stream();
+    },
+  });
+  await events(await ask({ session: "a" }));
+  assert.deepEqual(spoken, []);
+
+  const body = new FormData();
+  body.append("voice", "1");
+  body.append("image", new Blob([JPEG]), "frame.jpg");
+  const headers = { authorization: `Bearer ${TOKEN}`, "x-session-id": "a" };
+  await events(await fetch(`${url}/api/ask`, { method: "POST", headers, body }));
+  assert.deepEqual(spoken, ["A red mug.", "It looks full."]);
+
+  assert.equal(await (await say("A red mug.", "a")).text(), "mp3 of A red mug.");
+  assert.equal(spoken.length, 2); // Not made, or paid for, twice.
+  await say("It looks full.", "b");
+  assert.equal(spoken.length, 3); // Another session can't get this one's audio.
+});
+
+test("stops at the daily limits, counting all visitors together", async () => {
+  await restart({ questionsPerDay: 2, speak: async () => new Blob(["mp3"]).stream() });
+  assert.equal((await ask({ session: "a" })).status, 200);
+  assert.equal((await ask({ session: "b" })).status, 200);
+  const blocked = await ask({ session: "c" });
+  assert.equal(blocked.status, 429);
+  assert.match((await blocked.json()).error, /limit of 2 questions/);
+
+  assert.equal((await say("x".repeat(600), "a")).status, 200);
+  const silent = await say("x", "a");
+  assert.equal(silent.status, 502);
+  assert.match((await silent.json()).error, /Today's limit/);
+
+  const limit = new DailyLimit(5);
+  assert.deepEqual([limit.take(3), limit.take(3), limit.take(2)], [true, false, true]);
+});
+
+test("opens connections only for clients with the token, and passes on voice errors", async () => {
+  let warmUps = 0;
+  await restart({
+    warmUp: () => warmUps++,
+    speak: async () => {
+      throw new SpeakError("a clear reason");
+    },
+  });
+  await ask({ token: "wrong" });
+  assert.equal(warmUps, 0);
+  await events(await ask());
+  assert.equal(warmUps, 1);
+  assert.deepEqual(await (await say("Hi", "a")).json(), { error: "a clear reason" });
+});
+
+test("sends security headers everywhere, also on errors", async () => {
+  for (const path of ["/", "/app.js", "/api/check", "/nothing"]) {
+    const { headers } = await fetch(url + path);
+    assert.match(headers.get("content-security-policy")!, /default-src 'none'.*frame-ancestors 'none'/);
+    assert.equal(headers.get("x-content-type-options"), "nosniff");
+    assert.equal(headers.get("referrer-policy"), "no-referrer");
+  }
+});
+
+test("counts a whole IPv6 network as one visitor", () => {
+  assert.equal(visitorKey("1.2.3.4"), "1.2.3.4");
+  assert.equal(visitorKey("2a02:26f7:e244:4000:d000::a"), "2a02:26f7:e244:4000");
+  assert.equal(visitorKey("2a02:26f7:e244:4000:1:2:3:4"), "2a02:26f7:e244:4000");
+  assert.notEqual(visitorKey("2a02:26f7:e244:4001::a"), visitorKey("2a02:26f7:e244:4000::a"));
+  assert.equal(visitorKey("::1"), "0:0:0:0");
+});
+
+async function scan() {
+  const body = new FormData();
+  body.append("mode", "friday");
+  body.append("image", new Blob([JPEG]), "frame.jpg");
+  const headers = { authorization: `Bearer ${TOKEN}` };
+  return events(await fetch(`${url}/api/ask`, { method: "POST", headers, body }));
+}
+
+test("Friday mode streams objects next to the answer, and works without them", async () => {
+  const duck = { label: "Duck", note: "yellow", box: [1, 2, 3, 4] as [number, number, number, number] };
+  let fails = false;
+  const modes: unknown[] = [];
+  await restart({
+    ask: async function* ({ friday }) {
+      modes.push(friday);
+      yield "A duck, boss.";
+    },
+    locate: async function* () {
+      await sleep(100); // Slower than the answer.
+      if (fails) throw new Error("no luck");
+      yield duck;
+    },
+  });
+  assert.deepEqual(await scan(), [
+    { type: "text", text: "A duck, boss." },
+    { type: "text_done" },
+    { type: "object", ...duck },
+    { type: "done" },
+  ]);
+
+  fails = true;
+  const [, , warning, done] = await scan();
+  assert.equal(warning.type, "warning");
+  assert.match(warning.message, /Couldn't mark the objects.*no luck/);
+  assert.equal(done.type, "done");
+
+  assert.deepEqual((await events(await ask())).map((event) => event.type), ["text", "done"]);
+  assert.deepEqual(modes, [true, true, false]);
+});
+
+test("reads objects from Claude line by line and skips everything else", async () => {
+  claude.state.reply = {
+    chunks: ["Here you go:\n10 20 30", " 40 | Duck | yellow toy\n50 60 20 ", "90 | Bad box | x\n1, 2, 3, 4 | Cup"],
+  };
+  const locate = createLocator({
+    apiKey: "fake-key",
+    model: "claude-haiku-5-5",
+    effort: "low",
+    baseURL: claude.baseURL,
+  });
+  const found = [];
+  for await (const object of locate(Buffer.from(JPEG), new AbortController().signal)) found.push(object);
+  assert.deepEqual(found, [
+    { label: "Duck", note: "yellow toy", box: [10, 20, 30, 40] },
+    { label: "Cup", note: "", box: [1, 2, 3, 4] },
+  ]);
+  assert.equal(parseObject("NONE"), undefined);
+
+  claude.state.reply = { chunks: ["<re"], stopReason: "refusal" };
+  await assert.rejects(async () => {
+    for await (const _object of locate(Buffer.from(JPEG), new AbortController().signal));
+  }, /declined/);
+  assert.deepEqual(claude.requests[0].thinking, { type: "disabled" });
+  assert.deepEqual(withoutThinking({ apiKey: "", model: "claude-opus-5-5", effort: "low" }), {});
 });
