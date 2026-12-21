@@ -10,14 +10,17 @@
     "start": "node src/server.ts",
     "dev": "node --watch src/server.ts",
     "test": "node --test \"test/*.test.ts\"",
-    "typecheck": "tsc"
+    "typecheck": "tsc",
+    "lab:setup": "node scripts/lab-assets.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.21.0",
     "@fastify/multipart": "^10.1.10",
     "@fastify/rate-limit": "^11.3.0",
     "@fastify/static": "^11.0.0",
-    "fastify": "^5.12.10"
+    "@mediapipe/tasks-vision": "1.5.0",
+    "fastify": "^5.12.10",
+    "three": "0.188.0"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",

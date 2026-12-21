@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no" />
+    <meta name="theme-color" content="#000000" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="darkreader-lock" />
+    <title>Glasses Lab</title>
+    <link rel="icon" href="data:," />
+    <!-- Absolute paths: this page is served at /lab. -->
+    <link rel="stylesheet" href="/lab/lab.css" />
+    <script type="module" src="/lab/main.js"></script>
+  </head>
+  <body>
+    <video id="camera" autoplay playsinline muted></video>
+    <canvas id="scene" aria-label="A glowing 3D engine. Drag to turn it, pinch to zoom, double tap to take it apart."></canvas>
+    <canvas id="hands" aria-hidden="true"></canvas>
+    <div id="labels" aria-hidden="true"></div>
+
+    <header>
+      <a href="/">‹ Glasses</a>
+      <span class="title">Lab</span>
+      <button id="recenter" type="button" hidden>Recenter</button>
+      <button id="help-button" type="button" aria-label="Show the gestures">?</button>
+    </header>
+
+    <p id="status" role="status" hidden></p>
+    <pre id="debug" role="button" tabindex="0" aria-label="Debug numbers. Tap to fold or unfold." hidden></pre>
+
+    <div id="start-panel">
+      <h1>Lab</h1>
+      <p id="start-text">Point the back camera at your desk and reach behind the phone with your hands.</p>
+      <ul id="demo-help" hidden></ul>
+      <button id="start" type="button">Start</button>
+    </div>
+
+    <ul id="hint" hidden>
+      <li class="phone-only"><b>Pinch and move</b> rotate</li>
+      <li class="phone-only"><b>Pinch, move away or closer</b> zoom in or out</li>
+      <li class="phone-only"><b>Pinch with both hands</b> zoom</li>
+      <li class="phone-only"><b>Open both hands, pull apart</b> explode · <b>push together</b> reassemble</li>
+      <li class="phone-only"><b>Hold an open palm 1 s</b> explode or reassemble</li>
+      <li class="phone-only"><b>Touch:</b> drag, pinch, double tap</li>
+      <li class="demo-only"><b>Drag</b> pinch and rotate</li>
+      <li class="demo-only"><b>Hold Space 1 s</b> open palm: explode or reassemble</li>
+      <li class="demo-only"><b>Wheel</b> one-hand zoom (the hand gets nearer or further)</li>
+      <li class="demo-only"><b>H</b> add or remove a second hand</li>
+      <li class="demo-only"><b>Two hands: W / S</b> apart / together: explode / reassemble</li>
+      <li class="demo-only"><b>Two hands: hold P + W / S</b> pinch both: zoom</li>
+      <li class="demo-only"><b>R</b> Recenter · <b>L</b> drop 30% of tracking frames</li>
+    </ul>
+  </body>
+</html>

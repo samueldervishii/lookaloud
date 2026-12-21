@@ -2,16 +2,28 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { buildApp, SECURITY_HEADERS } from "../src/build-app.ts";
+import { buildApp, LAB_CSP, LAB_WORKER, SECURITY_HEADERS } from "../src/build-app.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 
 test("Vercel sends the same security headers as the server", () => {
   const { headers } = JSON.parse(readFileSync(`${root}/vercel.json`, "utf8"));
-  assert.equal(headers.length, 1);
-  assert.equal(headers[0].source, "/(.*)");
-  const sent = headers[0].headers.map(({ key, value }: { key: string; value: string }) => [key, value]);
-  assert.deepEqual(Object.fromEntries(sent), SECURITY_HEADERS);
+  const rules = Object.fromEntries(
+    headers.map(({ source, headers }: { source: string; headers: { key: string; value: string }[] }) => [
+      source,
+      Object.fromEntries(headers.map(({ key, value }) => [key, value])),
+    ]),
+  );
+  // Rules that don't overlap, so it doesn't matter which one Vercel prefers.
+  const lab = { ...SECURITY_HEADERS, "content-security-policy": LAB_CSP };
+  assert.deepEqual(rules, {
+    "/((?!lab$|lab/tracker-worker\\.js$).*)": SECURITY_HEADERS,
+    "/lab": lab,
+    [LAB_WORKER]: lab,
+  });
+  const everythingElse = /^\/((?!lab$|lab\/tracker-worker\.js$).*)$/;
+  for (const path of ["/lab", LAB_WORKER]) assert.ok(!everythingElse.test(path));
+  for (const path of ["/", "/app.js", "/lab/main.js", "/labs", "/api/check"]) assert.ok(everythingElse.test(path));
 });
 
 test("Vercel finds src/server.ts and nothing else to start", () => {

@@ -7,6 +7,7 @@ import { type Config, ConfigError, readConfig } from "./config.ts";
 import { createElevenLabs } from "./elevenlabs.ts";
 import { createLocator } from "./locate.ts";
 import { createRedis } from "./redis.ts";
+import { LAB_FILES } from "../scripts/lab-assets.ts";
 
 const envFile = fileURLToPath(new URL("../.env", import.meta.url));
 if (existsSync(envFile)) process.loadEnvFile(envFile);
@@ -31,6 +32,10 @@ function openConnection(url: string) {
 
 const { accessToken, voice, redis, questionsPerDay, port, onVercel, warnings, ...claude } = loadConfig();
 for (const warning of warnings) console.warn(`\nWARNING: ${warning}\n`);
+const labFolder = fileURLToPath(new URL("../public/lab/vendor/", import.meta.url));
+if (!onVercel && LAB_FILES.some((file) => !existsSync(labFolder + file))) {
+  console.warn("\nWARNING: Lab mode's files are missing. Run npm run lab:setup to add them.\n");
+}
 
 const app = await buildApp({
   accessToken,

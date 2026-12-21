@@ -10,6 +10,7 @@ You need Node.js 24, a [Claude API key](https://platform.claude.com) and [ngrok]
 
 ```bash
 npm ci
+npm run lab:setup            # Lab mode's 3D and hand tracking files, see below
 cp -n .env.example .env      # -n keeps an existing .env
 chmod 600 .env
 ngrok config add-authtoken YOUR_NGROK_AUTHTOKEN
@@ -82,6 +83,31 @@ If speech recognition is unavailable, blocked or hears nothing, a text box appea
 Timings: **speech** is how long it listened. **First token** and **first audio** are counted from the end of the question in Ask mode, and from the tap in the others.
 
 Speech is set to US English. Change `LANGUAGE` in `public/app.js` for another language.
+
+### Lab
+
+Open `/lab` on the ngrok address. It's a separate page: a glowing 3D engine floats over the camera picture, and you move it with your hands behind the phone. Everything runs on the phone. No camera frames leave it and no API is called, so it needs no access token.
+
+| Gesture | Does |
+| --- | --- |
+| Pinch and move one hand sideways | rotate |
+| Pinch and move one hand away from the phone, or closer | zoom in, or out |
+| Pinch with both hands, apart, then spread or close them | zoom |
+| Open both hands and move them apart | take the engine apart, with labels |
+| Open both hands and move them together | put it back together |
+| Hold one open palm still for a second | take it apart or put it back |
+| Touch: drag, pinch, double tap | rotate, zoom, take apart |
+
+Tap **Start** once to allow the camera and motion. With motion allowed, the hologram stays roughly in place when the phone turns, and **Recenter** puts it in front of you again, fitted to the screen, at normal size, turned back and put together. Without motion it stays in the middle of the screen.
+
+A one-hand pinch decides in its first moments whether it rotates or zooms, and keeps doing that until you let go. Two-hand gestures start only when both hands have been seen clearly, apart from each other, for a few frames, so a hand seen twice or a false detection can't zoom.
+
+- `/lab?demo=1` replaces the camera with a dark background and pretend hands that follow the mouse, for testing on a computer. They go through the same tracking and gesture code as real hands. Drag to pinch and rotate, hold Space for an open palm, scroll to zoom with one hand, H for a second hand, W and S to move two hands apart or together (hold P to pinch them), R to recenter. The start screen and the **?** panel list them.
+- `/lab?debug=1` shows frames per second, drawing and tracking time, where tracking runs and with which delegate, the gesture, the zoom and the number of hands, in the bottom corner. Tap it to fold it to one line. Both can be combined.
+
+Hand tracking runs in a Web Worker on a copy of the camera picture 640 pixels on its long side, so it doesn't slow the drawing down. Where a worker can't run it, it runs on the page after each frame is drawn. The glow, zoom limits, gesture thresholds and starting view are in `public/lab/config.js`.
+
+`npm run lab:setup` copies Three.js 0.188.0 and MediaPipe Tasks Vision 1.5.0 from `node_modules` into `public/lab/vendor/`, and downloads the hand model (8 MB) once, checking its SHA-256. Git ignores that folder. The server warns at startup if it's missing. On Vercel nothing runs this yet, so Lab works only through ngrok for now. Only `/lab` and its tracking worker may run WebAssembly: their CSP adds `'wasm-unsafe-eval'`.
 
 ### iPhone problems
 
@@ -160,6 +186,18 @@ Returns 204 if the token is right.
 | `public/layout.js` | Picks the objects to show and places their labels |
 | `public/tracker.js` | Follows objects from frame to frame |
 | `public/sentences.js` | Splits the stream into sentences |
+| `public/lab/main.js` | Lab: Start, camera, motion, the tracking and drawing loops, touch, demo and debug |
+| `public/lab/scene.js` | Lab's renderer, camera, labels, and turning with the phone |
+| `public/lab/engine.js` | The engine, built from simple shapes, and its animation |
+| `public/lab/config.js` | Lab's glow, zoom limits, gesture thresholds and starting view |
+| `public/lab/view.js` | Where the engine is turned, its zoom, and the size that fits the screen |
+| `public/lab/hand-tracker.js`, `tracker-worker.js` | MediaPipe hand tracking in a worker or on the page, GPU with CPU fallback |
+| `public/lab/hands.js` | Which hand is which, smoothing, and hands lost for a moment |
+| `public/lab/gestures.js` | Pinch, rotate, zoom, explode and palm hold |
+| `public/lab/touch.js` | The touch fallback |
+| `public/lab/cover.js` | Maps the video onto the screen like object-fit: cover |
+| `public/lab/one-euro.js`, `hand-shape.js`, `orientation.js`, `fake-hand.js` | Smoothing filter, hand measures, phone rotation, pretend hands |
+| `scripts/lab-assets.ts` | `npm run lab:setup` |
 
 Photos are never written to disk, and only text is kept between turns.
 

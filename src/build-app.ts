@@ -47,6 +47,16 @@ export const SECURITY_HEADERS = {
   "x-robots-tag": "noindex, nofollow",
 };
 
+/**
+ * Lab mode runs MediaPipe's hand tracking, which is WebAssembly, so its page may compile that.
+ * Only this page: the other modes don't need it.
+ */
+export const LAB_WORKER = "/lab/tracker-worker.js";
+export const LAB_CSP = SECURITY_HEADERS["content-security-policy"].replace(
+  "script-src 'self'",
+  "script-src 'self' 'wasm-unsafe-eval'",
+);
+
 export interface AppOptions {
   accessToken: string;
   ask: Ask;
@@ -103,6 +113,15 @@ export async function buildApp(options: AppOptions) {
 
   await app.register(fastifyStatic, {
     root: fileURLToPath(new URL("../public", import.meta.url)),
+  });
+
+  // The hologram. Everything it does happens on the phone, so it needs no token.
+  app.get("/lab", async (_request, reply) => {
+    return reply.header("content-security-policy", LAB_CSP).sendFile("lab/index.html");
+  });
+  // A worker follows the CSP of its own script, and this one runs the hand tracking's WebAssembly.
+  app.get(LAB_WORKER, async (_request, reply) => {
+    return reply.header("content-security-policy", LAB_CSP).sendFile("lab/tracker-worker.js");
   });
 
   await app.register(

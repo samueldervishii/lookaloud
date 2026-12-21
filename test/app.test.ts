@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterEach, beforeEach, test } from "node:test";
@@ -434,6 +435,48 @@ test("sends security headers everywhere, also on errors", async () => {
     assert.equal(headers.get("referrer-policy"), "no-referrer");
   }
 });
+
+test("serves Lab without a token, and only its page may run WebAssembly", async () => {
+  const lab = await fetch(`${url}/lab`);
+  assert.equal(lab.status, 200);
+  assert.match(lab.headers.get("content-type")!, /text\/html/);
+  assert.match(await lab.text(), /<script type="module" src="\/lab\/main.js">/);
+  assert.match(lab.headers.get("content-security-policy")!, /script-src 'self' 'wasm-unsafe-eval';/);
+  assert.equal(lab.headers.get("x-content-type-options"), "nosniff");
+
+  for (const path of ["/", "/lab/main.js", "/app.js"]) {
+    const { headers } = await fetch(url + path);
+    assert.match(headers.get("content-security-policy")!, /script-src 'self';/, path);
+  }
+  // The worker runs the tracking's WebAssembly, so it needs the same CSP as the page.
+  const worker = await fetch(`${url}/lab/tracker-worker.js`);
+  assert.equal(worker.status, 200);
+  assert.match(worker.headers.get("content-type")!, /javascript/);
+  assert.match(worker.headers.get("content-security-policy")!, /script-src 'self' 'wasm-unsafe-eval';/);
+  const script = await fetch(`${url}/lab/gestures.js`);
+  assert.match(script.headers.get("content-type")!, /javascript/);
+});
+
+const vendor = new URL("../public/lab/vendor/", import.meta.url);
+test(
+  "serves the files from npm run lab:setup with types the browser accepts",
+  { skip: !existsSync(new URL("mediapipe/wasm/vision_wasm_internal.wasm", vendor)) && "run npm run lab:setup first" },
+  async () => {
+    const types = {
+      "/lab/vendor/mediapipe/wasm/vision_wasm_internal.wasm": /^application\/wasm/,
+      "/lab/vendor/mediapipe/wasm/vision_wasm_internal.js": /javascript/,
+      "/lab/vendor/mediapipe/wasm/vision_wasm_module_internal.wasm": /^application\/wasm/,
+      "/lab/vendor/mediapipe/vision_bundle.mjs": /javascript/,
+      "/lab/vendor/three/three.module.js": /javascript/,
+      "/lab/vendor/hand_landmarker.task": /./,
+    };
+    for (const [path, type] of Object.entries(types)) {
+      const response = await fetch(url + path, { method: "HEAD" });
+      assert.equal(response.status, 200, path);
+      assert.match(response.headers.get("content-type")!, type, path);
+    }
+  },
+);
 
 test("counts a whole IPv6 network as one visitor", () => {
   assert.equal(visitorKey("1.2.3.4"), "1.2.3.4");
