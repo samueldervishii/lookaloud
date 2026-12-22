@@ -163,7 +163,13 @@ export function createEngine() {
 
   function addPart(name, group, apart, label) {
     root.add(group);
-    parts.push({ name, group, home: group.position.clone(), apart: new THREE.Vector3(...apart), label: new THREE.Vector3(...label) });
+    parts.push({
+      name,
+      group,
+      home: group.position.clone(),
+      apart: new THREE.Vector3(...apart),
+      label: new THREE.Vector3(...label),
+    });
     return group;
   }
 
@@ -175,7 +181,10 @@ export function createEngine() {
   // The head on top, with its cam cover.
   addPart(
     "Cylinder head",
-    piece([box(4.2, 0.6, 1.45, 0, 1.25, 0), box(3.9, 0.3, 1, 0, 1.7, 0)], CYLINDERS.flatMap((x) => circle(0.16, { x, y: 1.85 }))),
+    piece(
+      [box(4.2, 0.6, 1.45, 0, 1.25, 0), box(3.9, 0.3, 1, 0, 1.7, 0)],
+      CYLINDERS.flatMap((x) => circle(0.16, { x, y: 1.85 })),
+    ),
     [0, 1.6, 0],
     [2.1, 1.6, 0.6],
   );
@@ -185,7 +194,10 @@ export function createEngine() {
   const valveStems = [];
   CYLINDERS.forEach((x, cylinder) => {
     for (const side of [-1, 1]) {
-      const valve = piece([post(0.035, 0.8, 0, 0.42, 0, 8), post(0.14, 0.04, 0, 0, 0, 20)], circle(0.07, { y: 0.7, segments: 12 }));
+      const valve = piece(
+        [post(0.035, 0.8, 0, 0.42, 0, 8), post(0.14, 0.04, 0, 0, 0, 20)],
+        circle(0.07, { y: 0.7, segments: 12 }),
+      );
       valve.position.set(x + side * 0.17, 0.95, 0);
       valves.add(valve);
       // Intake opens in the first stroke of the cycle, exhaust in the last.
@@ -246,7 +258,14 @@ export function createEngine() {
   const spokes = [];
   for (let i = 0; i < 6; i++) {
     const angle = (i / 6) * Math.PI * 2;
-    spokes.push(0.09, Math.cos(angle) * 0.3, Math.sin(angle) * 0.3, 0.09, Math.cos(angle) * 0.85, Math.sin(angle) * 0.85);
+    spokes.push(
+      0.09,
+      Math.cos(angle) * 0.3,
+      Math.sin(angle) * 0.3,
+      0.09,
+      Math.cos(angle) * 0.85,
+      Math.sin(angle) * 0.85,
+    );
   }
   const flywheel = piece(
     [shaft(1.05, 0.16, 0, 0, 0, 48), shaft(0.3, 0.3, 0, 0, 0, 20)],

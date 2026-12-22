@@ -80,8 +80,7 @@ function follow(target, frame, radius, minMatch) {
   // Without contrast only the movement of the whole picture can tell. Off screen, too.
   if (!patch || !isInside(target, frame)) return;
 
-  const matchAt = (dx, dy, scale = target.scale) =>
-    match(patch, frame, target.x + dx, target.y + dy, scale);
+  const matchAt = (dx, dy, scale = target.scale) => match(patch, frame, target.x + dx, target.y + dy, scale);
   // Of two nearly equal matches the nearer one is right. Things don't jump.
   let best = { rating: -Infinity, score: -1, dx: 0, dy: 0 };
   for (let dy = -radius; dy <= radius; dy++) {
@@ -167,8 +166,7 @@ function sample({ data, width, height }, x, y) {
   const fy = y - top;
   const i = top * width + left;
   return (
-    (data[i] * (1 - fx) + data[i + 1] * fx) * (1 - fy) +
-    (data[i + width] * (1 - fx) + data[i + width + 1] * fx) * fy
+    (data[i] * (1 - fx) + data[i + 1] * fx) * (1 - fy) + (data[i + width] * (1 - fx) + data[i + width + 1] * fx) * fy
   );
 }
 

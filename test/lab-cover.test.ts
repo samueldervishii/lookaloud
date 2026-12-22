@@ -12,7 +12,11 @@ const near = (actual: number, expected: number) =>
 test("in portrait the video is cut at the sides, like object-fit: cover", () => {
   const { video, screen } = PORTRAIT;
   const [center, topLeft, quarter] = toScreen(
-    [{ x: 0.5, y: 0.5 }, { x: 0, y: 0 }, { x: 0.25, y: 1 }],
+    [
+      { x: 0.5, y: 0.5 },
+      { x: 0, y: 0 },
+      { x: 0.25, y: 1 },
+    ],
     video,
     screen,
   );
@@ -29,7 +33,14 @@ test("in portrait the video is cut at the sides, like object-fit: cover", () => 
 
 test("in landscape the video is cut at the top and bottom", () => {
   const { video, screen } = LANDSCAPE;
-  const [topLeft, bottomRight] = toScreen([{ x: 0, y: 0 }, { x: 1, y: 1 }], video, screen);
+  const [topLeft, bottomRight] = toScreen(
+    [
+      { x: 0, y: 0 },
+      { x: 1, y: 1 },
+    ],
+    video,
+    screen,
+  );
   const cut = ((1080 * 874) / 1920 - 402) / 2;
   near(topLeft!.x, 0);
   near(topLeft!.y, -cut);
@@ -39,7 +50,14 @@ test("in landscape the video is cut at the top and bottom", () => {
 
 test("doesn't mirror the rear camera: right in the picture is right on screen", () => {
   for (const { video, screen } of [PORTRAIT, LANDSCAPE]) {
-    const [left, right] = toScreen([{ x: 0.4, y: 0.5 }, { x: 0.6, y: 0.5 }], video, screen);
+    const [left, right] = toScreen(
+      [
+        { x: 0.4, y: 0.5 },
+        { x: 0.6, y: 0.5 },
+      ],
+      video,
+      screen,
+    );
     assert.ok(right!.x > left!.x);
     near(left!.x + right!.x, screen.width);
   }

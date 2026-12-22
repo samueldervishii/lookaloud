@@ -458,25 +458,23 @@ test("serves Lab without a token, and only its page may run WebAssembly", async 
 });
 
 const vendor = new URL("../public/lab/vendor/", import.meta.url);
-test(
-  "serves the files from npm run lab:setup with types the browser accepts",
-  { skip: !existsSync(new URL("mediapipe/wasm/vision_wasm_internal.wasm", vendor)) && "run npm run lab:setup first" },
-  async () => {
-    const types = {
-      "/lab/vendor/mediapipe/wasm/vision_wasm_internal.wasm": /^application\/wasm/,
-      "/lab/vendor/mediapipe/wasm/vision_wasm_internal.js": /javascript/,
-      "/lab/vendor/mediapipe/wasm/vision_wasm_module_internal.wasm": /^application\/wasm/,
-      "/lab/vendor/mediapipe/vision_bundle.mjs": /javascript/,
-      "/lab/vendor/three/three.module.js": /javascript/,
-      "/lab/vendor/hand_landmarker.task": /./,
-    };
-    for (const [path, type] of Object.entries(types)) {
-      const response = await fetch(url + path, { method: "HEAD" });
-      assert.equal(response.status, 200, path);
-      assert.match(response.headers.get("content-type")!, type, path);
-    }
-  },
-);
+test("serves the files from npm run lab:setup with types the browser accepts", {
+  skip: !existsSync(new URL("mediapipe/wasm/vision_wasm_internal.wasm", vendor)) && "run npm run lab:setup first",
+}, async () => {
+  const types = {
+    "/lab/vendor/mediapipe/wasm/vision_wasm_internal.wasm": /^application\/wasm/,
+    "/lab/vendor/mediapipe/wasm/vision_wasm_internal.js": /javascript/,
+    "/lab/vendor/mediapipe/wasm/vision_wasm_module_internal.wasm": /^application\/wasm/,
+    "/lab/vendor/mediapipe/vision_bundle.mjs": /javascript/,
+    "/lab/vendor/three/three.module.js": /javascript/,
+    "/lab/vendor/hand_landmarker.task": /./,
+  };
+  for (const [path, type] of Object.entries(types)) {
+    const response = await fetch(url + path, { method: "HEAD" });
+    assert.equal(response.status, 200, path);
+    assert.match(response.headers.get("content-type")!, type, path);
+  }
+});
 
 test("counts a whole IPv6 network as one visitor", () => {
   assert.equal(visitorKey("1.2.3.4"), "1.2.3.4");
@@ -522,7 +520,10 @@ test("Friday mode streams objects next to the answer, and works without them", a
   assert.match(warning.message, /Couldn't mark the objects.*no luck/);
   assert.equal(done.type, "done");
 
-  assert.deepEqual((await events(await ask())).map((event) => event.type), ["text", "done"]);
+  assert.deepEqual(
+    (await events(await ask())).map((event) => event.type),
+    ["text", "done"],
+  );
   assert.deepEqual(modes, [true, true, false]);
 });
 

@@ -30,8 +30,12 @@ function run(frames: Detection[][]) {
   return { zoom, names, counts };
 }
 
-const hand = (x: number, y: number, extra: Parameters<typeof fakeHand>[0] extends infer T ? Partial<T> : never = {}, score = 0.95) =>
-  ({ points: fakeHand({ x, y, size: 140, pose: "pinch", noise: 1.5, ...extra }), score });
+const hand = (
+  x: number,
+  y: number,
+  extra: Parameters<typeof fakeHand>[0] extends infer T ? Partial<T> : never = {},
+  score = 0.95,
+) => ({ points: fakeHand({ x, y, size: 140, pose: "pinch", noise: 1.5, ...extra }), score });
 
 // ---------- 3: a false or duplicate second hand ----------
 
@@ -58,7 +62,11 @@ test("short-lived false hands next to a pinching hand don't zoom", () => {
     x = Math.max(200, Math.min(880, x + (rand() - 0.5) * 30));
     y = Math.max(600, Math.min(1600, y + (rand() - 0.5) * 30));
     if (!phantom && rand() < 0.05) {
-      phantom = { dx: (rand() < 0.5 ? -1 : 1) * (150 + rand() * 150), dy: (rand() - 0.5) * 200, life: 2 + Math.floor(rand() * 4) };
+      phantom = {
+        dx: (rand() < 0.5 ? -1 : 1) * (150 + rand() * 150),
+        dy: (rand() - 0.5) * 200,
+        life: 2 + Math.floor(rand() * 4),
+      };
     }
     const detections = [hand(x, y)];
     if (phantom) {
@@ -139,16 +147,25 @@ test("a pinch that started zooming never rotates, and one that started rotating 
   const gestures = createGestures();
   let now = 0;
   const step = (size: number, x: number, pose: "pinch" | "relaxed" = "pinch") => {
-    const result = gestures.update(tracks.update([{ points: fakeHand({ x, y: 1200, size, pose }), score: 0.95 }], now), now);
+    const result = gestures.update(
+      tracks.update([{ points: fakeHand({ x, y: 1200, size, pose }), score: 0.95 }], now),
+      now,
+    );
     now += FRAME_MS;
     return result;
   };
   // Zoom first, then move sideways a lot.
-  const zooming = [...Array.from({ length: 12 }, (_, i) => step(140 - i * 3, 400)), ...Array.from({ length: 20 }, (_, i) => step(104, 400 + i * 15))];
+  const zooming = [
+    ...Array.from({ length: 12 }, (_, i) => step(140 - i * 3, 400)),
+    ...Array.from({ length: 20 }, (_, i) => step(104, 400 + i * 15)),
+  ];
   assert.ok(zooming.every((result) => result.drag.x === 0 && result.drag.y === 0));
   // Let go, then rotate first and change size while rotating.
   for (let i = 0; i < 5; i++) step(104, 700, "relaxed");
-  const rotating = [...Array.from({ length: 12 }, (_, i) => step(104, 700 - i * 15)), ...Array.from({ length: 20 }, (_, i) => step(104 + i * 3, 520))];
+  const rotating = [
+    ...Array.from({ length: 12 }, (_, i) => step(104, 700 - i * 15)),
+    ...Array.from({ length: 20 }, (_, i) => step(104 + i * 3, 520)),
+  ];
   assert.ok(rotating.some((result) => result.gesture === "rotate"));
   assert.ok(rotating.every((result) => result.zoom === 1));
 });

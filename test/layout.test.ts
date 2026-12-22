@@ -69,7 +69,12 @@ test("shows the 4 most relevant objects that aren't mostly hidden", () => {
 
 test("leaves out the least relevant label when there's no room", () => {
   const low = { width: 400, height: 130 };
-  const items = [item(100, 20, 100, 90, 300), item(110, 25, 100, 90, 300), item(120, 30, 100, 90, 300), item(130, 35, 90, 80, 300)];
+  const items = [
+    item(100, 20, 100, 90, 300),
+    item(110, 25, 100, 90, 300),
+    item(120, 30, 100, 90, 300),
+    item(130, 35, 90, 80, 300),
+  ];
   const shown = arrange(items, [], low);
   assert.equal(shown.length, 4);
   assert.ok(shown[0].labelAt);

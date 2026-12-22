@@ -23,9 +23,7 @@ export async function startFakeClaude() {
     const { status = 200, chunks = [], stopReason = "end_turn", delayMs = 0 } = state.reply;
     if (status !== 200) {
       response.writeHead(status, { "content-type": "application/json", "x-should-retry": "false" });
-      response.end(
-        JSON.stringify({ type: "error", error: { type: "api_error", message: "reason from Claude" } }),
-      );
+      response.end(JSON.stringify({ type: "error", error: { type: "api_error", message: "reason from Claude" } }));
       return;
     }
 

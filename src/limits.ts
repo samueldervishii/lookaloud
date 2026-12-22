@@ -115,5 +115,8 @@ export function sharedRateLimitStore(redis: Redis): FastifyRateLimitStoreCtor {
 export function visitorKey(ip: string): string {
   if (!ip.includes(":") || ip.startsWith("::ffff:")) return ip;
   const start = ip.split("::")[0]!.split(":");
-  return [...start, "0", "0", "0", "0"].slice(0, 4).map((group) => group || "0").join(":");
+  return [...start, "0", "0", "0", "0"]
+    .slice(0, 4)
+    .map((group) => group || "0")
+    .join(":");
 }

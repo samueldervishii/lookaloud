@@ -106,7 +106,10 @@ test("reports a blocked microphone and a missing recogniser", async () => {
   await assert.rejects(heard, /blocked.*\(not-allowed\)/);
 
   delete fakeWindow.webkitSpeechRecognition;
-  await assert.rejects(createBrowserSpeechToText("en-US").listen(() => {}), /no speech recognition/);
+  await assert.rejects(
+    createBrowserSpeechToText("en-US").listen(() => {}),
+    /no speech recognition/,
+  );
 });
 
 test("unlock starts one silent utterance, and never holds up the answer", () => {

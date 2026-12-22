@@ -66,7 +66,10 @@ test("one pinching hand rotates by how far it moves, once it's clearly moving si
     [0, 10, 25, 50, 60].map((dx) => [fresh(1, fakeHand({ x: 300 + dx, y: 600 - dx / 2, pose: "pinch" }))]),
   );
   // Undecided for the first 35 pixels (0.35 hand sizes), then it rotates for the rest of the pinch.
-  assert.deepEqual(results.map((result) => result.gesture), ["pinch", "pinch", "pinch", "rotate", "rotate"]);
+  assert.deepEqual(
+    results.map((result) => result.gesture),
+    ["pinch", "pinch", "pinch", "rotate", "rotate"],
+  );
   // Nothing is lost while it decides: the whole way counts.
   const total = results.reduce((sum, { drag }) => ({ x: sum.x + drag.x, y: sum.y + drag.y }), { x: 0, y: 0 });
   assert.ok(Math.abs(total.x - 60) < 1e-9 && Math.abs(total.y + 30) < 1e-9, JSON.stringify(total));
@@ -81,7 +84,10 @@ test("a hand lost for a frame doesn't make the rotation jump", () => {
     [{ id: 1, points: pinch(350), stale: true }],
     [fresh(1, pinch(360))],
   ]);
-  assert.deepEqual(results.map((result) => result.gesture), ["pinch", "rotate", "rotate", "rotate"]);
+  assert.deepEqual(
+    results.map((result) => result.gesture),
+    ["pinch", "rotate", "rotate", "rotate"],
+  );
   assert.deepEqual(results[2]!.drag, { x: 0, y: 0 });
   assert.ok(Math.abs(results[3]!.drag.x - 10) < 1e-9);
 });
@@ -141,9 +147,7 @@ test("an open palm held still for a second toggles once", () => {
 });
 
 test("a palm that keeps moving doesn't toggle", () => {
-  const results = play(
-    Array.from({ length: 60 }, (_, i) => [fresh(1, fakeHand({ x: 100 + i * 8, y: 600 }))]),
-  );
+  const results = play(Array.from({ length: 60 }, (_, i) => [fresh(1, fakeHand({ x: 100 + i * 8, y: 600 }))]));
   assert.ok(results.every((result) => !result.toggle));
 });
 
@@ -161,7 +165,10 @@ test("switching from one pinch to two doesn't zoom or rotate with a jump", () =>
   const right = (x: number) => fresh(2, fakeHand({ x, y: 600, pose: "pinch" }));
   const left = fresh(1, fakeHand({ x: 100, y: 600, pose: "pinch", left: true }));
   const results = play([[right(400)], [right(450)], [left, right(450)], [left, right(450)], [right(460)]]);
-  assert.deepEqual(results.map((result) => result.gesture), ["pinch", "rotate", "zoom", "zoom", "pinch"]);
+  assert.deepEqual(
+    results.map((result) => result.gesture),
+    ["pinch", "rotate", "zoom", "zoom", "pinch"],
+  );
   assert.equal(results[2]!.zoom, 1);
   // Back to one hand starts a new pinch, which decides again.
   assert.deepEqual(results[4]!.drag, { x: 0, y: 0 });

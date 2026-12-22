@@ -408,7 +408,11 @@ function demoHands(now) {
   if (demo.two) {
     const direction = (keys.has("KeyW") ? 1 : 0) - (keys.has("KeyS") ? 1 : 0);
     const widest = Math.max(APART_LIMITS[0], (width - 1.6 * size) / size);
-    demo.apart = Math.min(widest, APART_LIMITS[1], Math.max(APART_LIMITS[0], demo.apart + direction * APART_SPEED * seconds));
+    demo.apart = Math.min(
+      widest,
+      APART_LIMITS[1],
+      Math.max(APART_LIMITS[0], demo.apart + direction * APART_SPEED * seconds),
+    );
     const pose = keys.has("KeyP") ? "pinch" : "open";
     const half = (demo.apart * size) / 2;
     // Palms either side of the pointer, but both on screen.
@@ -425,7 +429,11 @@ function demoHands(now) {
   // Through the same mapping as the camera's landmarks, with a video the size of the screen.
   const frame = { width, height };
   return hands.map((points) => ({
-    points: toScreen(points.map(({ x, y }) => ({ x: x / width, y: y / height })), frame, frame),
+    points: toScreen(
+      points.map(({ x, y }) => ({ x: x / width, y: y / height })),
+      frame,
+      frame,
+    ),
     score: 0.95,
   }));
 }

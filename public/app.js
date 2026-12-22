@@ -192,7 +192,9 @@ async function callApi(path, options = {}) {
     });
   } catch (error) {
     if (options.signal?.aborted) throw error;
-    throw new AppError(`Can't reach the server. Check your internet connection and that the server is running. (${error.message})`);
+    throw new AppError(
+      `Can't reach the server. Check your internet connection and that the server is running. (${error.message})`,
+    );
   }
   if (response.ok) return response;
 
@@ -245,7 +247,8 @@ async function* streamAnswer(jpeg, question, { friday, signal, onEvent }) {
     for (const line of lines) {
       const event = JSON.parse(line);
       if (event.type === "text") yield event.text;
-      else if (event.type === "text_done") yield "\n"; // Completes the last sentence.
+      else if (event.type === "text_done")
+        yield "\n"; // Completes the last sentence.
       else if (event.type === "object" || event.type === "warning") onEvent(event);
       else if (event.type === "error") throw new AppError(event.message);
       else if (event.type === "done") return;

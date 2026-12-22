@@ -86,7 +86,15 @@ export function createGestures() {
         return { ...hand, pinched, open };
       });
 
-      const result = { gesture: "none", drag: { x: 0, y: 0 }, zoom: 1, explode: undefined, toggle: false, hold: 0, hands };
+      const result = {
+        gesture: "none",
+        drag: { x: 0, y: 0 },
+        zoom: 1,
+        explode: undefined,
+        toggle: false,
+        hold: 0,
+        hands,
+      };
       let gesture = "";
       const zoomPair = pairFor("zoom", hands, (hand) => hand.pinched);
       const spreadPair = !zoomPair && pairFor("spread", hands, (hand) => hand.open);
@@ -130,7 +138,9 @@ export function createGestures() {
           (a, b) => Number(a.stale) - Number(b.stale) || Number(isSteady(b)) - Number(isSteady(a)) || a.id - b.id,
         );
         const hand =
-          hands.find((each) => each.id === pinch?.id && each.pinched) ?? trusted.find((each) => each.pinched) ?? trusted[0];
+          hands.find((each) => each.id === pinch?.id && each.pinched) ??
+          trusted.find((each) => each.pinched) ??
+          trusted[0];
         const others = hands.filter((each) => each !== hand && isSteady(each));
 
         if (hand?.pinched) {

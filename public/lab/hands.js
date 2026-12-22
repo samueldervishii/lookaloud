@@ -36,8 +36,7 @@ export function withoutDuplicates(detections) {
     const size = handSize(detection.points);
     const twin = kept.some(
       (other) =>
-        distance(center, palmCenter(other.points)) <
-        TWO_HANDS.duplicate * Math.max(size, handSize(other.points)),
+        distance(center, palmCenter(other.points)) < TWO_HANDS.duplicate * Math.max(size, handSize(other.points)),
     );
     if (!twin) kept.push(detection);
   }

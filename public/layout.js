@@ -65,10 +65,7 @@ function placeLabel(item, shown, taken, screen) {
     bottom <= screen.height - gap &&
     !taken.some(
       (other) =>
-        left < other.right + gap &&
-        right > other.left - gap &&
-        top < other.bottom + gap &&
-        bottom > other.top - gap,
+        left < other.right + gap && right > other.left - gap && top < other.bottom + gap && bottom > other.top - gap,
     );
 
   // Stays where it is for as long as it can. A new place needs more room than the current one,

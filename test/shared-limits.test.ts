@@ -90,10 +90,7 @@ test("starts a new total every day and lets old ones expire", async (t) => {
   assert.deepEqual([await limit.take(), await limit.take()], [true, false]);
   t.mock.timers.setTime(new Date("2027-01-01T00:00:00Z").getTime());
   assert.equal(await limit.take(), true);
-  assert.deepEqual([...upstash.data.keys()], [
-    "glasses:questions:2026-12-31",
-    "glasses:questions:2027-01-01",
-  ]);
+  assert.deepEqual([...upstash.data.keys()], ["glasses:questions:2026-12-31", "glasses:questions:2027-01-01"]);
   for (const { expiresAt } of upstash.data.values()) assert.ok(expiresAt < Infinity);
 });
 

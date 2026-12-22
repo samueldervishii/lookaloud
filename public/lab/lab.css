@@ -16,7 +16,9 @@ body {
   margin: 0;
   background: #000;
   color: #fff;
-  font: 1rem/1.4 system-ui, sans-serif;
+  font:
+    1rem / 1.4 system-ui,
+    sans-serif;
   overflow: hidden;
   /* No page zoom, scrolling or text selection while the hands are busy. */
   touch-action: none;
@@ -66,7 +68,10 @@ body.demo {
   border-left: 2px solid #5ce1ff;
   background: rgb(0 20 30 / 60%);
   color: #d7f6ff;
-  font: 600 0.75rem/1.4 ui-monospace, Menlo, monospace;
+  font:
+    600 0.75rem / 1.4 ui-monospace,
+    Menlo,
+    monospace;
   letter-spacing: 0.04em;
   text-transform: uppercase;
   text-shadow: 0 0 6px #5ce1ff;
@@ -133,7 +138,10 @@ header .title {
   border-radius: 0.375rem;
   background: rgb(0 0 0 / 60%);
   color: #bff3ff;
-  font: 0.625rem/1.35 ui-monospace, Menlo, monospace;
+  font:
+    0.625rem / 1.35 ui-monospace,
+    Menlo,
+    monospace;
   white-space: pre;
   cursor: pointer;
   touch-action: manipulation;

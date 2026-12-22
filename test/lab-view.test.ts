@@ -27,20 +27,26 @@ if (existsSync(vendor)) {
 }
 
 /** Where the corners of the engine's box land on screen, from -1 to 1, as it turns all the way round. */
-function cornersOnScreen({ scale, lift }: { scale: number; lift: number }, camera: { fov: number; aspect: number }, pitch = VIEW.pitch) {
+function cornersOnScreen(
+  { scale, lift }: { scale: number; lift: number },
+  camera: { fov: number; aspect: number },
+  pitch = VIEW.pitch,
+) {
   const tanY = Math.tan((camera.fov * Math.PI) / 360);
   const tanX = tanY * camera.aspect;
   const half = { x: bounds.halfWidth, y: bounds.halfHeight, z: bounds.halfDepth };
   const points: { x: number; y: number }[] = [];
   for (let yaw = 0; yaw < Math.PI * 2; yaw += Math.PI / 36) {
-    for (const sx of [-1, 1]) for (const sy of [-1, 1]) for (const sz of [-1, 1]) {
-      // Turned like the model: yaw about its own vertical, then pitch about the viewer's x.
-      let [x, y, z] = [sx * half.x, sy * half.y, sz * half.z];
-      [x, z] = [x * Math.cos(yaw) + z * Math.sin(yaw), -x * Math.sin(yaw) + z * Math.cos(yaw)];
-      [y, z] = [y * Math.cos(pitch) - z * Math.sin(pitch), y * Math.sin(pitch) + z * Math.cos(pitch)];
-      const depth = DISTANCE - z * scale;
-      points.push({ x: (x * scale) / depth / tanX, y: (y * scale + lift) / depth / tanY });
-    }
+    for (const sx of [-1, 1])
+      for (const sy of [-1, 1])
+        for (const sz of [-1, 1]) {
+          // Turned like the model: yaw about its own vertical, then pitch about the viewer's x.
+          let [x, y, z] = [sx * half.x, sy * half.y, sz * half.z];
+          [x, z] = [x * Math.cos(yaw) + z * Math.sin(yaw), -x * Math.sin(yaw) + z * Math.cos(yaw)];
+          [y, z] = [y * Math.cos(pitch) - z * Math.sin(pitch), y * Math.sin(pitch) + z * Math.cos(pitch)];
+          const depth = DISTANCE - z * scale;
+          points.push({ x: (x * scale) / depth / tanX, y: (y * scale + lift) / depth / tanY });
+        }
   }
   return points;
 }

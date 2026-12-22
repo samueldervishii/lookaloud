@@ -186,9 +186,7 @@ export function createBrowserTextToSpeech(lang) {
         utterance.onerror = (event) => {
           if (event.error === "canceled" || event.error === "interrupted") settle(resolve);
           else {
-            settle(() =>
-              reject(new SpeechError(`The phone couldn't speak the answer (${event.error}).`)),
-            );
+            settle(() => reject(new SpeechError(`The phone couldn't speak the answer (${event.error}).`)));
           }
         };
 
@@ -207,8 +205,7 @@ export function createBrowserTextToSpeech(lang) {
 
 /** 50 ms of silence, as a WAV file. */
 const SILENCE =
-  "data:audio/wav;base64,UklGRrQBAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YZABAACA" +
-  "gICA".repeat(133);
+  "data:audio/wav;base64,UklGRrQBAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YZABAACA" + "gICA".repeat(133);
 
 /**
  * Plays audio made by the server, and uses another voice whenever that fails.

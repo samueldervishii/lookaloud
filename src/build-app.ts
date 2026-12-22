@@ -92,8 +92,7 @@ export async function buildApp(options: AppOptions) {
   const dailyLimit = (name: string, max: number): Limit =>
     redis ? new SharedDailyLimit(redis, name, max) : new DailyLimit(max);
   const dailyQuestions = dailyLimit("questions", questionsPerDay);
-  const voice =
-    speak && new Voice(speak, dailyLimit("voice", questionsPerDay * SPEECH_CHARS_PER_QUESTION));
+  const voice = speak && new Voice(speak, dailyLimit("voice", questionsPerDay * SPEECH_CHARS_PER_QUESTION));
 
   // The rate limit must count each real visitor separately, so it needs X-Forwarded-For.
   // ngrok connects from this machine. Vercel replaces any header that a visitor made up.
@@ -156,10 +155,7 @@ export async function buildApp(options: AppOptions) {
 
         const disconnected = new AbortController();
         reply.raw.on("close", () => disconnected.abort());
-        const signal = AbortSignal.any([
-          disconnected.signal,
-          AbortSignal.timeout(ANSWER_TIMEOUT_MS),
-        ]);
+        const signal = AbortSignal.any([disconnected.signal, AbortSignal.timeout(ANSWER_TIMEOUT_MS)]);
 
         async function* answerEvents(): AsyncGenerator<AskEvent> {
           let answer = "";
@@ -199,9 +195,7 @@ export async function buildApp(options: AppOptions) {
             request.log.error(error);
             yield {
               type: "error",
-              message: signal.aborted
-                ? "Claude took too long to answer. Please try again."
-                : describeError(error),
+              message: signal.aborted ? "Claude took too long to answer. Please try again." : describeError(error),
             };
           }
         }
@@ -310,8 +304,7 @@ function parseHistory(json: string): Turn[] {
 
 /** Passes on items from all sources as they come. Fails as soon as one source fails. */
 async function* merge<T>(...sources: AsyncGenerator<T>[]): AsyncGenerator<T> {
-  const next = (source: AsyncGenerator<T>) =>
-    source.next().then((result) => ({ source, result }));
+  const next = (source: AsyncGenerator<T>) => source.next().then((result) => ({ source, result }));
   const waiting = new Map(sources.map((source) => [source, next(source)]));
   while (waiting.size > 0) {
     const { source, result } = await Promise.race(waiting.values());
