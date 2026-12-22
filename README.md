@@ -15,7 +15,7 @@ The server runs on Linux. The app is made for Safari on iPhone and also works in
 You need Node.js 24, a [Claude API key](https://platform.claude.com) and [ngrok](https://ngrok.com/download) with a free account.
 
 ```bash
-git clone https://github.com/samueldervishii/glasses-mvp.git lookaloud
+git clone https://github.com/samueldervishii/lookaloud.git
 cd lookaloud
 npm ci
 npm run lab:setup            # Lab mode's 3D and hand tracking files, see below
