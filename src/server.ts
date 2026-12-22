@@ -57,6 +57,6 @@ await app.listen({ host: "127.0.0.1", port });
 if (!onVercel) {
   const speaker = voice ? `ElevenLabs (${voice.model})` : "the phone's own voice";
   console.log(
-    `\nglasses-mvp is running with ${claude.model} and ${speaker}. In a second terminal: ngrok http ${port} --inspect=false\n`,
+    `\nLookaloud is running with ${claude.model} and ${speaker}. In a second terminal: ngrok http ${port} --inspect=false\n`,
   );
 }

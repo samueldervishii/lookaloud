@@ -1,6 +1,12 @@
-# glasses-mvp
+# Lookaloud
 
-A phone web app that simulates AI smart glasses. Tap the button and hear Claude describe what the camera sees, or ask a question about it.
+AI smart glasses, without the glasses. Lookaloud is a phone web app: tap the button and hear Claude describe what the camera sees, or ask a question about it.
+
+- **Look, Read, Ask:** describes the scene, reads text aloud in English, or answers your spoken question
+- **Friday:** a live display that locks onto objects and follows them while you move
+- **Lab:** a 3D engine over the camera picture that you turn, zoom and take apart with your hands
+
+You run it yourself, with your own API keys.
 
 The server runs on Linux. The app is made for Safari on iPhone and also works in Chrome on Android.
 
@@ -9,6 +15,8 @@ The server runs on Linux. The app is made for Safari on iPhone and also works in
 You need Node.js 24, a [Claude API key](https://platform.claude.com) and [ngrok](https://ngrok.com/download) with a free account.
 
 ```bash
+git clone https://github.com/samueldervishii/glasses-mvp.git lookaloud
+cd lookaloud
 npm ci
 npm run lab:setup            # Lab mode's 3D and hand tracking files, see below
 cp -n .env.example .env      # -n keeps an existing .env
@@ -45,7 +53,7 @@ On the phone, open the `https://` address ngrok prints. Tap **Visit Site** on ng
 This gives the app a permanent `https://` address, without ngrok or your own computer. It's made to fit the free Hobby plan, which is for personal, non-commercial use.
 
 1. Set spending limits in the Claude Console and on the ElevenLabs key first. Unlike with ngrok, the app is online all the time.
-2. In Vercel, import this repository and add `ANTHROPIC_API_KEY`, `ACCESS_TOKEN` and the `ELEVENLABS_` settings from `.env.example` as environment variables. The server refuses an easy to guess `ACCESS_TOKEN` there.
+2. In Vercel, import this repository, or your fork of it, and add `ANTHROPIC_API_KEY`, `ACCESS_TOKEN` and the `ELEVENLABS_` settings from `.env.example` as environment variables. The server refuses an easy to guess `ACCESS_TOKEN` there.
 3. In the project's Storage tab, create an Upstash Redis database on the free plan, in the same region as the project's functions. This adds `KV_REST_API_URL` and `KV_REST_API_TOKEN`.
 4. Redeploy. Until Redis is connected, the server refuses to start, because the limits wouldn't work without it.
 
@@ -54,6 +62,8 @@ From then on, every push to `master` goes live. If the app doesn't start, the pr
 Going over the free plan's limits can pause everything in the Vercel account, not only this app.
 
 ## Security
+
+To report a security problem, see [SECURITY.md](SECURITY.md).
 
 - The access token is the only thing that keeps strangers out, so use a long random one. The server warns at startup if it looks easy to guess. To lock out a lost phone, change it and restart.
 - `DAILY_QUESTIONS` (200 by default) limits the cost per day for everyone together, and the ElevenLabs voice stops at 300 characters per allowed question. On your own computer both counts restart with the server. On Vercel they're kept in Redis and reset at midnight UTC, and if Redis can't be reached, questions are refused. Also set spending limits in the Claude Console and on the ElevenLabs key.
@@ -204,6 +214,12 @@ Photos are never written to disk, and only text is kept between turns.
 **For the hardware later:** the ESP32-S3 can call `POST /api/ask` as it is. It can get the spoken answer from `POST /api/speak`. It has no browser speech recognition, so it will also need server-side speech-to-text.
 
 ```bash
-npm test               # uses a fake Claude server, so no key or cost
+npm test               # needs npm run lab:setup once. Uses a fake Claude server, so no key or cost
 npm run typecheck
 ```
+
+What changed and when is in [CHANGELOG.md](CHANGELOG.md).
+
+## License
+
+[MIT](LICENSE). Three.js (MIT) and MediaPipe (Apache 2.0) keep their own licenses.

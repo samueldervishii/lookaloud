@@ -271,7 +271,7 @@ test("stops the Claude request when the client disconnects", async () => {
 test("serves the app but nothing outside public/", async () => {
   const page = await fetch(url);
   assert.equal(page.status, 200);
-  assert.match(await page.text(), /<title>Glasses<\/title>/);
+  assert.match(await page.text(), /<title>Lookaloud<\/title>/);
   for (const path of ["/.env", "/.env.example", "/package.json", "/..%2fpackage.json", "/src/server.ts"]) {
     assert.ok((await fetch(url + path)).status >= 400, path);
   }
