@@ -218,7 +218,19 @@ npm test               # needs npm run lab:setup once. Uses a fake Claude server
 npm run typecheck
 ```
 
-What changed and when is in [CHANGELOG.md](CHANGELOG.md).
+## Versions
+
+Lookaloud uses [Semantic Versioning](https://semver.org). What changed in each version is in [CHANGELOG.md](CHANGELOG.md).
+
+| Number | Goes up for | Example |
+| --- | --- | --- |
+| Patch, 0.5.0 to 0.5.1 | fixes that add nothing new | a gesture that didn't register |
+| Minor, 0.5.0 to 0.6.0 | something new. Before 1.0.0, also changes that break something | a new mode |
+| Major, 0.x to 1.0.0 | the first stable version, and after that every change that breaks the API or an existing setup | a renamed setting in `.env` |
+
+Changes that don't affect the app, such as a typo in the README, don't need a new version. They wait under Unreleased if they're worth mentioning.
+
+To release: run `npm version <patch|minor|major> --no-git-tag-version`, add the version and its link to the changelog, commit, and tag the commit `v0.5.1`, for example.
 
 ## License
 
