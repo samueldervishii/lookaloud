@@ -50,7 +50,7 @@ test("treats a hand far away as a new one instead of jumping there", () => {
 
 test("smooths the landmarks of a shaking hand", () => {
   const tracks = createHandTracks();
-  let tip: number[] = [];
+  const tip: number[] = [];
   for (let frame = 0; frame < 90; frame++) {
     const [hand] = tracks.update([fakeHand({ x: 200, y: 500, noise: 4 })], frame * FRAME_MS);
     if (frame >= 30) tip.push(hand!.points[8]!.x);

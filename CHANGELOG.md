@@ -4,6 +4,10 @@ All notable changes to Lookaloud. The format follows [Keep a Changelog](https://
 
 ## [Unreleased]
 
+### Added
+
+- Biome, which formats the code and checks it for common mistakes, also on GitHub.
+
 ## [0.5.0] - 2026-12-22
 
 First public version.

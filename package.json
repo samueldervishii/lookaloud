@@ -11,7 +11,9 @@
     "dev": "node --watch src/server.ts",
     "test": "node --test \"test/*.test.ts\"",
     "typecheck": "tsc",
-    "lab:setup": "node scripts/lab-assets.ts"
+    "lab:setup": "node scripts/lab-assets.ts",
+    "lint": "biome check",
+    "format": "biome check --write"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.21.0",
@@ -23,6 +25,7 @@
     "three": "0.188.0"
   },
   "devDependencies": {
+    "@biomejs/biome": "^2.6.11",
     "@types/node": "^26.6.12",
     "typescript": "^7.0.2"
   },

@@ -9,6 +9,7 @@ ready.then(
   (error) => postMessage({ type: "failed", message: `${error.name}: ${error.message}` }),
 );
 
+// biome-ignore lint/suspicious/noGlobalAssign: this is how a worker listens.
 onmessage = async ({ data: { frame, now } }) => {
   const tracker = await ready;
   const startedAt = performance.now();

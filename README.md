@@ -216,6 +216,8 @@ Photos are never written to disk, and only text is kept between turns.
 ```bash
 npm test               # needs npm run lab:setup once. Uses a fake Claude server, so no key or cost
 npm run typecheck
+npm run lint           # checks style and common mistakes
+npm run format         # fixes the style
 ```
 
 ## Versions

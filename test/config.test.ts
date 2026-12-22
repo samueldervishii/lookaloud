@@ -35,7 +35,7 @@ test("needs only a key and a token on your own computer", () => {
 });
 
 test("lists every problem at once", () => {
-  rejects({}, /ANTHROPIC_API_KEY is missing[^]*ACCESS_TOKEN is missing/);
+  rejects({}, /ANTHROPIC_API_KEY is missing[\s\S]*ACCESS_TOKEN is missing/);
   rejects({ ...LOCAL, ACCESS_TOKEN: "short" }, /at least 12/);
   rejects({ ...LOCAL, ELEVENLABS_API_KEY: "x" }, /ELEVENLABS_VOICE_ID is missing/);
   rejects({ ...LOCAL, ELEVENLABS_VOICE_ID: "x" }, /ELEVENLABS_API_KEY is missing/);

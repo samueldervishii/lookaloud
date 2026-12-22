@@ -59,7 +59,7 @@ function screenSize() {
 
 // ---------- Loading ----------
 
-const sceneReady = import("./scene.js")
+import("./scene.js")
   .then(({ createScene }) => {
     scene = createScene(sceneCanvas, $("labels"));
     startRendering();
